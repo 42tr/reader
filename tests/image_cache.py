@@ -162,14 +162,13 @@ def run(browser):
         p.click(".quick-resume")
         ready(0, 0)
         assert events[0][:2] == ("0/0", 200)
-        # Exhaust both entry limits using tiny compressed images. Returning to
-        # the first page should now require a fresh, authenticated transfer.
+        # A 28-page episode exceeds the memory limit but fits in IndexedDB.
         for number in range(3, 28):
             Image.new("RGB", (240, 320), "blue").save(folder / f"{number}.jpg")
         assert p.request.post(url + "/api/rescan").ok
         p.reload()
         ready(0, 0)
-        for j in range(1, 26):
+        for j in range(1, 28):
             p.keyboard.press("ArrowRight")
             p.wait_for_function(
                 """j=>{
@@ -188,18 +187,21 @@ def run(browser):
             db.close();
             return count;
         }""")
-            == 16
+            >= 28
         )
         events.clear()
         p.click("#btnMangaToc")
         p.click("#drawerList button:first-child")
         # Selecting the current episode resumes its saved page. Go back via
         # the keyboard instead, without leaving this document.
-        for _ in range(25):
+        for _ in range(27):
             p.keyboard.press("ArrowLeft")
         ready(0, 0)
-        assert any(e[:2] == ("0/0", 200) for e in events), events
-        print("PASS bounded storage and re-fetch after eviction")
+        assert not events, events
+        p.reload()
+        ready(0, 0)
+        assert not events, events
+        print("PASS 28 pages, back to first and reload: zero image requests")
         with sqlite3.connect(db) as conn:
             conn.execute("UPDATE sessions SET expiry=0")
         p.reload()
@@ -209,6 +211,22 @@ def run(browser):
         print(
             "PASS in-flight reuse, replacement, reorder, logout, new login and expiry"
         )
+        # Use a separate synthetic key after expiry. Each encrypted record
+        # costs 28 bytes beyond the original blob size.
+        assert p.evaluate("""async () => {
+            const cache = await openImageStore('01'.repeat(32), 2, 100);
+            cache.clear();
+            const put = (id, size) => cache.put(id, new Blob([new Uint8Array(size)]));
+            await put('a', 1);
+            await put('b', 1);
+            await put('c', 1);
+            if (await cache.get('a') || !(await cache.get('b'))) return false;
+            await put('d', 50);
+            if (await cache.get('b') || await cache.get('c')) return false;
+            await put('large', 101);
+            return !(await cache.get('large')) && (await cache.get('d')).size===50;
+        }""")
+        print("PASS small entry and ciphertext byte quotas")
         p.add_init_script("""for (const name of ['indexedDB','localStorage','sessionStorage'])
             Object.defineProperty(window, name, {get(){throw new Error('storage denied')}})""")
         p.reload()

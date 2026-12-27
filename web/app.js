@@ -602,7 +602,11 @@ click("fontMinus", () =>
 );
 // Persist only encrypted compressed bytes. A reload must obtain the key from
 // authenticated /me again. IndexedDB failures never prevent online reading.
-async function openImageStore(secret) {
+async function openImageStore(
+  secret,
+  maxEntries = 128,
+  maxBytes = 96 * 1024 * 1024,
+) {
   if (!secret || !crypto.subtle) return null;
   const key = await crypto.subtle.importKey(
     "raw",
@@ -612,15 +616,45 @@ async function openImageStore(secret) {
     ["encrypt", "decrypt"],
   );
   const db = await new Promise((resolve, reject) => {
-    const req = indexedDB.open("jy-images", 1);
-    req.onupgradeneeded = () =>
-      req.result.createObjectStore("images").createIndex("time", "time");
+    const req = indexedDB.open("jy-images", 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      // Older disposable entries have no byte accounting.
+      if (db.objectStoreNames.contains("images"))
+        db.deleteObjectStore("images");
+      db.createObjectStore("images");
+      db.createObjectStore("metadata");
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = req.onblocked = reject;
   });
   db.onversionchange = () => db.close();
-  const store = (mode = "readwrite") =>
-    db.transaction("images", mode).objectStore("images");
+  // Serialize accounting across tabs. Only the small FIFO of IDs and sizes
+  // is read on writes; reading an image fetches that one record only.
+  function update(id, record) {
+    const tx = db.transaction(["images", "metadata"], "readwrite");
+    const images = tx.objectStore("images");
+    const metadata = tx.objectStore("metadata");
+    const req = metadata.get("order");
+    req.onsuccess = () => {
+      const order = (req.result || []).filter((entry) => entry.id !== id);
+      if (record) {
+        images.put(record, id);
+        order.push({ id, size: record.iv.byteLength + record.data.byteLength });
+      } else images.delete(id);
+      let bytes = order.reduce((total, entry) => total + entry.size, 0);
+      while (order.length > maxEntries || bytes > maxBytes) {
+        const oldest = order.shift();
+        bytes -= oldest.size;
+        images.delete(oldest.id);
+      }
+      metadata.put(order, "order");
+    };
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = reject;
+    });
+  }
   const params = (id, iv, type) => ({
     name: "AES-GCM",
     iv,
@@ -629,7 +663,7 @@ async function openImageStore(secret) {
   return {
     async get(id) {
       const record = await new Promise((resolve, reject) => {
-        const req = store("readonly").get(id);
+        const req = db.transaction("images").objectStore("images").get(id);
         req.onerror = reject;
         req.onsuccess = () => resolve(req.result);
       });
@@ -642,30 +676,23 @@ async function openImageStore(secret) {
       return new Blob([bytes], { type: record.type });
     },
     async put(id, blob) {
-      // At most 16 records of 4 MiB each across all tabs and sessions.
-      if (blob.size > 4 * 1024 * 1024) return;
+      // Reserve 12 bytes for the nonce and 16 for the authentication tag.
+      if (blob.size > 8 * 1024 * 1024 || blob.size + 28 > maxBytes) return;
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const data = await crypto.subtle.encrypt(
         params(id, iv, blob.type),
         key,
         await blob.arrayBuffer(),
       );
-      const images = store();
-      images.put({ time: Date.now(), type: blob.type, iv, data }, id);
-      const cursor = images.index("time").openKeyCursor(null, "prev");
-      let count = 0;
-      cursor.onsuccess = () => {
-        const c = cursor.result;
-        if (!c) return;
-        if (++count > 16) images.delete(c.primaryKey);
-        c.continue();
-      };
+      return update(id, { type: blob.type, iv, data });
     },
     remove(id) {
-      store().delete(id);
+      return update(id);
     },
     clear() {
-      store().clear();
+      const tx = db.transaction(["images", "metadata"], "readwrite");
+      tx.objectStore("images").clear();
+      tx.objectStore("metadata").clear();
     },
   };
 }

@@ -80,6 +80,8 @@ pub fn read(root: &Path, p: &Path) -> Option<String> {
 #[derive(Serialize, Deserialize)]
 pub struct Item {
     pub key: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    image_versions: Vec<String>,
     pub title: String,
     pub files: Vec<PathBuf>,
     pub range: [usize; 2],
@@ -129,6 +131,7 @@ fn chapters(p: PathBuf, s: &str) -> Vec<Item> {
             *n += 1;
             Item {
                 key: digest(format!("{}\0{t}\0{n}", p.display())),
+                image_versions: vec![],
                 title: t.clone(),
                 files: vec![p.clone()],
                 range: [*a, starts.get(i + 1).map_or(s.len(), |v| v.0)],
@@ -221,11 +224,19 @@ pub fn scan(root: &Path, books: &[Files]) -> io::Result<Vec<Work>> {
                 novel.extend(chapters(p.clone(), &s))
             }
         }
+        // snapshot records novel stamps first, then each episode in page order.
+        // Progress follows paths, whereas cached bytes also depend on metadata.
+        let mut stamps = files.stamps.iter().skip(files.novel.len());
         let manga: Vec<_> = files
             .manga
             .iter()
             .map(|(p, pages)| Item {
                 key: digest(p.as_os_str().as_encoded_bytes()),
+                image_versions: stamps
+                    .by_ref()
+                    .take(pages.len())
+                    .map(|stamp| digest(format!("{stamp:?}")))
+                    .collect(),
                 title: name(p),
                 files: pages.clone(),
                 range: [0, 0],

@@ -82,7 +82,7 @@ def check_browser(engine):
 
     def verify_last(p):
         p.wait_for_function(
-            "()=>document.querySelector('#mangaPageFrame .reading img')?.src.split('?')[0].endsWith('/1/1')"
+            "()=>document.querySelector('#mangaPageFrame .reading img')?.dataset.source.split('?')[0].endsWith('/1/1')"
         )
         assert (position("manga")["index"], position("manga")["page"]) == (1, 1)
 
@@ -124,7 +124,7 @@ def check_browser(engine):
         manga(p)
         assert p.eval_on_selector(
             "#mangaPageFrame .reading img",
-            "img=>img.src.split('?')[0].endsWith('/0/0')",
+            "img=>img.dataset.source.split('?')[0].endsWith('/0/0')",
         )
         if i == 3:
             # Simulate losing all in-flight PUTs on unload. The new page must replay them.

@@ -35,7 +35,7 @@ def run(browser, engine):
 
     def img(i, j):
         p.wait_for_function(
-            "([i,j])=>{let n=document.querySelector('#mangaStage .reading img');return n?.naturalWidth>0&&new URL(n.src).pathname.endsWith('/'+i+'/'+j)}",
+            "([i,j])=>{let n=document.querySelector('#mangaStage .reading img');return n?.naturalWidth>0&&new URL(n.dataset.source,location.href).pathname.endsWith('/'+i+'/'+j)}",
             arg=[i, j],
         )
         assert p.locator("#mangaPageFrame .leaf").count() <= 4

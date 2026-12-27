@@ -49,7 +49,7 @@ def check(browser, width, height):
                 """key=>{const n=document.querySelector('#mangaStage .reading');
                 const img=n?.querySelector('img');
                 return img?.naturalWidth && img.offsetWidth===innerWidth &&
-                    new URL(img.src).pathname.endsWith('/manga/'+key) &&
+                    new URL(img.dataset.source,location.href).pathname.endsWith('/manga/'+key) &&
                     !n.querySelector('.page-placeholder,button')}""", arg=key
             )
 
@@ -64,6 +64,8 @@ def check(browser, width, height):
             )
             page.wait_for_selector("#mangaStage .reading.waiting")
 
+        # Force a cold reload for delayed restoration and exercise memory-only fallback.
+        page.add_init_script("Object.defineProperty(window, 'indexedDB', {value: undefined})")
         page.route("**/manga/*/*?*", hold)
         page.goto(url)
         page.fill("#u-pass", password)

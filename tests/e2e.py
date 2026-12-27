@@ -324,7 +324,7 @@ def browser(browser, width, height):
 
     def image(i, j):
         page.wait_for_function(
-            f"""()=>{{const img=document.querySelector('#screen-manga.active #mangaPageFrame .reading img');return img&&img.naturalWidth>0&&img.src.split('?')[0].endsWith('/{i}/{j}')}}"""
+            f"""()=>{{const img=document.querySelector('#screen-manga.active #mangaPageFrame .reading img');return img&&img.naturalWidth>0&&img.dataset.source.split('?')[0].endsWith('/{i}/{j}')}}"""
         )
 
     page.goto(url)

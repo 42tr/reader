@@ -51,7 +51,7 @@ def check_cross_device(webkit, chrome, url, password):
 
     def manga(p, i, j):
         p.wait_for_function(
-            "([i,j])=>{const img=document.querySelector('#screen-manga.active .reading img');return img?.naturalWidth>0&&img.src.split('?')[0].endsWith('/'+i+'/'+j)}",
+            "([i,j])=>{const img=document.querySelector('#screen-manga.active .reading img');return img?.naturalWidth>0&&img.dataset.source.split('?')[0].endsWith('/'+i+'/'+j)}",
             arg=[i, j],
         )
         wait_saved(p)

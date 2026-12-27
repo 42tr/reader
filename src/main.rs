@@ -286,9 +286,12 @@ async fn me(State(a): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|_| DENY)?;
-    Ok(Json(
-        json!({"authenticated":true,"scope":scope(&a,&key),"expiry":expiry,"now":now,"seq":seq}),
-    ))
+    // Separate from the public progress scope. Never accepted for authentication.
+    let image_key = digest(format!("image-cache/v1/{key}/{}", a.root.display()));
+    Ok(Json(json!({
+        "authenticated":true, "scope":scope(&a,&key), "expiry":expiry,
+        "now":now, "seq":seq, "imageKey":image_key
+    })))
 }
 async fn progress(
     State(a): State<App>,
@@ -657,7 +660,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route_layer(middleware::from_fn_with_state(a.clone(), auth))
         .route("/login", post(login));
     let policy = HeaderValue::from_static(
-        "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; img-src 'self' blob:; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     let router = Router::new()
         .nest("/api", api)

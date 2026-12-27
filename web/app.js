@@ -5,7 +5,26 @@ const click = (id, f) => ($(id).onclick = f),
   label = (id, v) => ($(id).textContent = v);
 const frame = $("appFrame"),
   body = $("novelBody"),
-  prefs = localStorage;
+  prefs = storage("localStorage"),
+  viewState = storage("sessionStorage");
+function storage(name) {
+  try {
+    return window[name];
+  } catch {
+    // Some privacy policies deny access even to the Storage getter.
+    return {
+      getItem(k) {
+        return this[k] ?? null;
+      },
+      setItem(k, value) {
+        this[k] = value;
+      },
+      removeItem(k) {
+        delete this[k];
+      },
+    };
+  }
+}
 let works = [],
   root = "",
   work,
@@ -73,7 +92,7 @@ function show(s) {
   all(".screen").forEach((e) =>
     e.classList.toggle("active", e.id === "screen-" + s),
   );
-  if (scope) sessionStorage.view = JSON.stringify([s, work?.id, tab, scope]);
+  if (scope) viewState.view = JSON.stringify([s, work?.id, tab, scope]);
 }
 async function api(path, data, method = data ? "POST" : "GET", signal) {
   const r = await fetch("/api/" + path, {
@@ -86,7 +105,7 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
   if (r.status === 401 && path !== "login") {
     if (scope) lock();
     else {
-      sessionStorage.removeItem("view");
+      viewState.removeItem("view");
       show("login");
     }
     throw Error("请解锁书库");
@@ -114,6 +133,7 @@ $("login").onsubmit = async (e) => {
       password: $("u-pass").value,
       remember: $("remember").checked,
     });
+    lockChannel.postMessage("lock");
     await load(false);
   } finally {
     $("btnLogin").disabled = false;
@@ -127,6 +147,8 @@ function pendingKeys() {
   );
 }
 function lock() {
+  images?.close();
+  images = null;
   stopStream();
   clearTimeout(pollTimer);
   pendingResume = null;
@@ -137,7 +159,7 @@ function lock() {
   clearTimeout(expiryTimer);
   pendingKeys().forEach((k) => prefs.removeItem(k));
   scope = null;
-  sessionStorage.removeItem("view");
+  viewState.removeItem("view");
   location.replace("/");
 }
 lockChannel.onmessage = () => lock();
@@ -158,6 +180,7 @@ async function verify() {
   if (document.hidden) frame.style.visibility = "hidden";
   clock = Math.max(clock, me.seq);
   deadline = Date.now() + (me.expiry - me.now) * 1000;
+  images ??= imageCache(scope, me.imageKey);
   clearTimeout(expiryTimer);
   function expire() {
     const left = deadline - Date.now();
@@ -176,8 +199,8 @@ async function load(restore) {
   root = data.root;
   document.querySelector("#libPopover .pop-meta").textContent =
     "书库根目录 " + root;
-  if (restore && sessionStorage.view) {
-    const [s, id, t, owner] = JSON.parse(sessionStorage.view);
+  if (restore && viewState.view) {
+    const [s, id, t, owner] = JSON.parse(viewState.view);
     work = owner === scope && works.find((w) => w.id === id);
     if (work) {
       if (["novel", "manga"].includes(s) && work[s].length)
@@ -577,6 +600,165 @@ click("fontPlus", () =>
 click("fontMinus", () =>
   layout(() => (prefs.size = Math.max(13, Number(prefs.size || 16) - 1))),
 );
+// Persist only encrypted compressed bytes. A reload must obtain the key from
+// authenticated /me again. IndexedDB failures never prevent online reading.
+async function openImageStore(secret) {
+  if (!secret || !crypto.subtle) return null;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    Uint8Array.from(secret.match(/../g), (s) => parseInt(s, 16)),
+    "AES-GCM",
+    false,
+    ["encrypt", "decrypt"],
+  );
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("jy-images", 1);
+    req.onupgradeneeded = () =>
+      req.result.createObjectStore("images").createIndex("time", "time");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = req.onblocked = reject;
+  });
+  db.onversionchange = () => db.close();
+  const store = (mode = "readwrite") =>
+    db.transaction("images", mode).objectStore("images");
+  const params = (id, iv, type) => ({
+    name: "AES-GCM",
+    iv,
+    additionalData: new TextEncoder().encode(id + "/" + type),
+  });
+  return {
+    async get(id) {
+      const record = await new Promise((resolve, reject) => {
+        const req = store("readonly").get(id);
+        req.onerror = reject;
+        req.onsuccess = () => resolve(req.result);
+      });
+      if (!record) return;
+      const bytes = await crypto.subtle.decrypt(
+        params(id, record.iv, record.type),
+        key,
+        record.data,
+      );
+      return new Blob([bytes], { type: record.type });
+    },
+    async put(id, blob) {
+      // At most 16 records of 4 MiB each across all tabs and sessions.
+      if (blob.size > 4 * 1024 * 1024) return;
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const data = await crypto.subtle.encrypt(
+        params(id, iv, blob.type),
+        key,
+        await blob.arrayBuffer(),
+      );
+      const images = store();
+      images.put({ time: Date.now(), type: blob.type, iv, data }, id);
+      const cursor = images.index("time").openKeyCursor(null, "prev");
+      let count = 0;
+      cursor.onsuccess = () => {
+        const c = cursor.result;
+        if (!c) return;
+        if (++count > 16) images.delete(c.primaryKey);
+        c.continue();
+      };
+    },
+    remove(id) {
+      store().delete(id);
+    },
+    clear() {
+      store().clear();
+    },
+  };
+}
+
+function imageCache(owner, secret) {
+  const memory = new Map(),
+    pending = new Map();
+  const downloaded = new WeakSet();
+  const disk = openImageStore(secret).catch(() => null);
+  let size = 0,
+    closed = false;
+  function check() {
+    if (closed || scope !== owner || Date.now() >= deadline) throw Error();
+  }
+  function drop(id) {
+    size -= memory.get(id)?.size || 0;
+    memory.delete(id);
+  }
+  async function load(id, url, signal) {
+    // A stalled database (e.g. a blocked upgrade) must not stall the reader.
+    let timer;
+    const cached = await Promise.race([
+      disk.then((s) => s?.get(id)).catch(() => null),
+      new Promise((resolve) => (timer = setTimeout(resolve, 500))),
+    ]);
+    clearTimeout(timer);
+    check();
+    if (cached) return cached;
+    const response = await fetch(url, { signal, cache: "no-store" });
+    if (response.status === 401 && !closed) lock();
+    if (!response.ok) throw Error();
+    const blob = await response.blob();
+    check();
+    downloaded.add(blob);
+    return blob;
+  }
+  return {
+    async get(id, url) {
+      check();
+      if (memory.has(id)) {
+        const blob = memory.get(id);
+        memory.delete(id);
+        memory.set(id, blob);
+        return blob;
+      }
+      if (!pending.has(id)) {
+        // Allow quick backtracking to rejoin an outstanding request without
+        // letting abandoned prefetches accumulate on slow connections.
+        if (pending.size >= 6) {
+          const oldest = pending.keys().next().value;
+          pending.get(oldest).controller.abort();
+          pending.delete(oldest);
+        }
+        const controller = new AbortController();
+        const task = load(id, url, controller.signal)
+          .then((blob) => {
+            check();
+            if (controller.signal.aborted) throw Error();
+            if (blob.size <= 12 * 1024 * 1024) {
+              memory.set(id, blob);
+              size += blob.size;
+              while (size > 12 * 1024 * 1024 || memory.size > 24)
+                drop(memory.keys().next().value);
+            }
+            return blob;
+          })
+          .finally(() => {
+            if (pending.get(id)?.controller === controller) pending.delete(id);
+          });
+        pending.set(id, { controller, task });
+      }
+      const blob = await pending.get(id).task;
+      check();
+      return blob;
+    },
+    decoded(id, blob) {
+      if (!closed && downloaded.delete(blob))
+        disk.then((s) => s?.put(id, blob)).catch(() => {});
+    },
+    failed(id) {
+      drop(id);
+      disk.then((s) => s?.remove(id)).catch(() => {});
+    },
+    close() {
+      closed = true;
+      memory.clear();
+      for (const { controller } of pending.values()) controller.abort();
+      disk.then((s) => s?.clear()).catch(() => {});
+    },
+  };
+}
+let images;
+
 // Keep only the active item, its predecessor and a bounded forward window.
 // The previous placeholder makes an upward gesture possible even after a direct jump.
 const stage = $("mangaStage");
@@ -624,7 +806,10 @@ function header() {
     $("btnNextNovel").disabled = index === work.novel.length - 1;
   } else {
     label("mangaHeaderTitle", compactManga.matches ? it.title : title);
-    label("mangaProgress", "第 " + (page + 1) + " / " + it.files.length + " 页");
+    label(
+      "mangaProgress",
+      "第 " + (page + 1) + " / " + it.files.length + " 页",
+    );
     $("mangaLtrFill").style.width = ((page + 1) / it.files.length) * 100 + "%";
     $("btnMangaNext").disabled = !adjacent(1);
     $("btnMangaPrev").disabled = !adjacent(-1);
@@ -722,14 +907,14 @@ async function fill(s, node) {
         for (const line of lines) content.append(el("p", "", line));
         node.replaceChildren(el("h1", "novel-ch-title", it.title), content);
       } else {
+        const cache = images;
+        const id = [scope, it.pages[j], it.image_versions?.[j] ?? version].join(
+          "/",
+        );
         const img = new Image();
         img.draggable = false;
         img.alt = it.title + " 第 " + (j + 1) + " 页";
-        const loaded = new Promise((resolve, reject) => {
-          img.onload = resolve;
-          img.onerror = reject;
-        });
-        img.src =
+        img.dataset.source =
           base(work) +
           "/manga/" +
           i +
@@ -739,9 +924,20 @@ async function fill(s, node) {
           it.key +
           "&page_key=" +
           it.pages[j];
-        node.append(img);
-        await loaded;
-        await img.decode();
+        const blob = await cache.get(id, img.dataset.source);
+        if (!valid()) return;
+        const src = URL.createObjectURL(blob);
+        try {
+          img.src = src;
+          node.append(img);
+          await img.decode();
+          cache.decoded(id, blob);
+        } catch (error) {
+          if (valid()) cache.failed(id);
+          throw error;
+        } finally {
+          URL.revokeObjectURL(src);
+        }
         if (!reconcile()) return;
         node.querySelector(".page-placeholder").remove();
       }
@@ -899,7 +1095,8 @@ for (const event of ["pointercancel", "contextmenu", "wheel", "scroll"])
 stage.addEventListener("click", (e) => {
   const start = tap;
   tap = null;
-  if (!start || e.timeStamp - start.timeStamp > 500 || screen !== "manga") return;
+  if (!start || e.timeStamp - start.timeStamp > 500 || screen !== "manga")
+    return;
   // At the very end the larger viewport would otherwise clamp scrollTop.
   const leaf = stream.active;
   const top = stage.scrollTop;

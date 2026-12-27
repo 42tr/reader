@@ -667,8 +667,11 @@ function mark(s, node) {
   header();
 }
 function leaf(c) {
-  const n = el("section", "leaf waiting", "加载中…");
+  const n = el("section", "leaf waiting");
   n.coord = c;
+  if (screen === "manga")
+    n.append(el("div", "page-placeholder", `第 ${c[1] + 1} 页`));
+  else n.textContent = "加载中…";
   return n;
 }
 function windowAround(s) {
@@ -736,9 +739,11 @@ async function fill(s, node) {
           it.key +
           "&page_key=" +
           it.pages[j];
-        node.replaceChildren(img);
+        node.append(img);
         await loaded;
+        await img.decode();
         if (!reconcile()) return;
+        node.querySelector(".page-placeholder").remove();
       }
       node.loaded = true;
       node.classList.remove("waiting");
@@ -760,6 +765,8 @@ async function fill(s, node) {
       }
     } catch {
       if (!reconcile()) return;
+      const placeholder = node.querySelector(".page-placeholder");
+      if (placeholder) node.querySelector("img")?.remove();
       node.failed = true;
       node.className = "leaf failed" + (node === s.active ? " reading" : "");
       const retry = el("button", "nav-step-btn", "加载失败，点此重试");
@@ -770,10 +777,12 @@ async function fill(s, node) {
         node.loading = null;
         node.classList.remove("failed");
         node.classList.add("waiting");
-        node.textContent = "加载中…";
+        if (placeholder) retry.remove();
+        else node.textContent = "加载中…";
         pump(s);
       };
-      node.replaceChildren(retry);
+      if (placeholder) placeholder.append(retry);
+      else node.replaceChildren(retry);
       api("me").catch(() => {});
     }
   })();

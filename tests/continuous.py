@@ -82,16 +82,21 @@ def run(browser, engine):
     assert net == ["manga/0/0", "manga/0/1", "manga/0/2"], net
     assert state()["positions"]["manga"]["page"] == 0
     assert p.is_hidden("#screen-manga footer")
-    assert "右侧" in p.inner_text("#zoneNext")
     assert p.is_hidden(".ltr-fill")
-    p.touchscreen.tap(340, 320)
-    img(0, 1)
-    p.touchscreen.tap(32, 320)
+    writes = []
+    p.on("request", lambda r: writes.append(r.url) if r.method == "PUT" else None)
+    for x in (340, 32, 195):
+        for hidden in (1, 0):
+            p.touchscreen.tap(x, 320)
+            img(0, 0)
+            assert p.locator(".hud-hidden").count() == hidden
+    p.mouse.move(30, 300)
+    p.mouse.down()
+    p.mouse.move(350, 300, steps=12)
+    p.mouse.up()
+    p.mouse.click(200, 300, delay=650)
+    assert not writes and p.is_visible("#screen-manga header")
     img(0, 0)
-    p.touchscreen.tap(195, 320)
-    assert p.locator(".hud-hidden").count() == 1
-    p.touchscreen.tap(195, 320)
-    assert p.locator(".hud-hidden").count() == 0
     for n in range(1, 8):
         scroll("#mangaStage", ".reading+.leaf")
         img(0, n)
@@ -104,9 +109,10 @@ def run(browser, engine):
     img(0, 7)
     p.keyboard.press("ArrowRight")
     img(1, 0)
-    p.tap("#zonePrev")
+    p.mouse.move(200, 400)
+    p.mouse.wheel(0, -200)
     img(0, 7)
-    p.tap("#zoneNext")
+    p.mouse.wheel(0, 240)
     img(1, 0)
     p.reload()
     img(1, 0)
@@ -123,57 +129,49 @@ def run(browser, engine):
     )
     if engine == "chromium":
         cdp = p.context.new_cdp_session(p)
-        for kind, y in [
-            ("touchStart", 260),
-            ("touchMove", 225),
-            ("touchMove", 170),
-            ("touchMove", 132),
-            ("touchMove", 130),
-            ("touchEnd", 0),
-        ]:
-            cdp.send(
-                "Input.dispatchTouchEvent",
-                {"type": kind, "touchPoints": [{"x": 755, "y": y}] if y else []},
-            )
-            p.wait_for_timeout(90)
+
+        def swipe(start, delta):
+            for i in range(7):
+                kind = "touchStart" if i == 0 else "touchEnd" if i == 6 else "touchMove"
+                points = [{"x": 755, "y": start + i * delta}] if i < 6 else []
+                cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+                p.wait_for_timeout(100)
+            assert p.is_visible("#screen-manga header")
+
+        swipe(110, 26)
+        img(0, 7)
+        p.wait_for_timeout(550)
+        swipe(285, -42)
+        img(1, 0)
         assert p.eval_on_selector(
             "#mangaStage", "e=>e.scrollTop-e.querySelector('.reading').offsetTop>30"
         )
-        img(1, 0)
-        print("PASS Chrome real touch drag scrolls without page turn")
+        print("PASS Chrome touch swipes across episodes in both directions")
     p.eval_on_selector("#mangaStage", "e=>e.scrollTop+=310")
     p.wait_for_timeout(250)
-    assert p.evaluate("document.elementFromPoint(750,180).id") == "zoneNext"
-    p.touchscreen.tap(750, 180)
+    top = p.evaluate("mangaStage.scrollTop")
+    for x in (750, 22):
+        p.touchscreen.tap(x, 180)
+        img(1, 0)
+        assert p.evaluate("mangaStage.scrollTop") == top
+    p.keyboard.press("ArrowRight")
     img(1, 1)
-    assert (
-        abs(
-            p.eval_on_selector(
-                "#mangaStage", "e=>e.scrollTop-e.querySelector('.reading').offsetTop"
-            )
-        )
-        < 2
-    )
-    p.click("#btnMangaSettings")
-    p.click("[data-fit=screen]")
-    p.click("#btnMangaSettings")
+    assert abs(p.evaluate("mangaStage.scrollTop-mangaPageFrame.querySelector('.reading').offsetTop")) < 2
+    p.evaluate("Object.assign(localStorage,{fit:'screen',mbg:'paper',guided:'1'})")
     p.reload()
     img(1, 1)
     assert p.eval_on_selector(
         "#mangaStage",
-        "e=>e.classList.contains('fit-screen')&&e.scrollHeight===e.clientHeight",
+        "e=>e.className==='manga-stage' && e.scrollHeight>e.clientHeight",
     )
     p.keyboard.press("ArrowRight")
     img(1, 2)
-    p.touchscreen.tap(22, 155)
+    p.keyboard.press("ArrowLeft")
     img(1, 1)
-    p.click("#btnMangaSettings")
-    p.click("[data-fit=width]")
-    p.click("#btnMangaSettings")
     print(
         "PASS",
         engine,
-        "manga open 0,1,2 only, next episode prefetched, scrolling, both directions, sticky taps, rotation and remembered screen fit",
+        "manga open 0,1,2 only, next episode prefetched, scrolling, both directions, toolbar taps, rotation and ignored legacy preferences",
     )
     p.route("**/manga/1/4*", lambda r: r.abort(), times=1)
     p.keyboard.press("ArrowRight")
@@ -183,8 +181,9 @@ def run(browser, engine):
     p.keyboard.press("ArrowRight")
     p.click(".reading.failed button")
     img(1, 4)
-    p.click("#btnMangaSettings")
-    p.click("#btnMangaToNovel")
+    p.click("#screen-manga [data-back]")
+    p.click("#segNovel")
+    p.click("#detailResumeBtn")
     p.wait_for_selector("#novelText p")
     p.route("**/novel/8*", lambda r: r.abort(), times=1)
     p.click("#btnNovelToc")

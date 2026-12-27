@@ -237,16 +237,7 @@
         gap: 12px;
       }
       .brand-mark {
-        width: 42px;
-        height: 42px;
-        border-radius: 12px;
-        background: var(--app-text);
-        color: var(--app-bg);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: 700;
-        font-size: 18px;
+        flex: none;
       }
       .brand-name {
         font-size: 18px;
@@ -847,16 +838,10 @@
         overflow-y: auto;
       }
 
-      /* ================= 5. MANGA READER (VERTICAL / LTR) ================= */
-      .hud-hidden #screen-manga .reader-hud-top {
+      /* ================= 5. MANGA READER (VERTICAL) ================= */
+      .hud-hidden #screen-manga .reader-hud-top,
+      .hud-hidden #screen-manga .reader-hud-bottom {
         visibility: hidden;
-      }
-      #mangaSettingsPop {
-        top: 50px;
-        right: max(12px, env(safe-area-inset-right));
-      }
-      #mangaSettingsPop > * {
-        flex-shrink: 0;
       }
       .manga-stage,
       .reader-body {
@@ -877,12 +862,6 @@
       .manga-stage::-webkit-scrollbar {
         display: none;
       }
-      .manga-stage.bg-gray {
-        background: #26262a;
-      }
-      .manga-stage.bg-paper {
-        background: #e8e5de;
-      }
       .manga-page-frame img {
         display: block;
         width: 100%;
@@ -890,13 +869,6 @@
       }
       .manga-stage .waiting img {
         display: none;
-      }
-      .manga-stage.fit-screen .leaf {
-        height: 100cqh;
-      }
-      .manga-stage.fit-screen img {
-        height: 100%;
-        object-fit: contain;
       }
       .leaf {
         position: relative;
@@ -929,62 +901,6 @@
       .novel-article .leaf + .leaf {
         border-top: 1px solid var(--app-border);
       }
-      .tap-zones {
-        position: sticky;
-        top: 0;
-        height: 0;
-        display: grid;
-        grid-template-columns: 35% 30% 35%;
-        z-index: 6;
-      }
-      .tap-zones button {
-        height: 100cqh;
-        touch-action: pan-y pinch-zoom;
-      }
-      .tap-zone {
-        appearance: none;
-        border: none;
-        background: transparent;
-        cursor: pointer;
-        position: relative;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0;
-      }
-      .tap-zone:active {
-        background: rgba(255, 255, 255, 0.06);
-      }
-      .tap-guides .tap-zone {
-        background: rgba(20, 24, 34, 0.56);
-        border-right: 1px dashed rgba(255, 255, 255, 0.35);
-        color: #ffffff;
-        font-size: 12px;
-        font-weight: 600;
-        flex-direction: column;
-        gap: 4px;
-        padding: 8px;
-        text-align: center;
-      }
-      .tap-guides .tap-zone:last-child {
-        border-right: none;
-      }
-      .tap-guides .zone-label {
-        opacity: 1;
-      }
-      .zone-label {
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity 0.18s;
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-      }
-      .zone-sub {
-        font-size: 10.5px;
-        font-weight: 400;
-        opacity: 0.85;
-      }
-
-      /* LTR progress track (fills from left to right!) */
       .ltr-track {
         height: 4px;
         border-radius: 999px;
@@ -1126,12 +1042,6 @@
         .topbar-right {
           gap: 1px;
         }
-        .tap-guides .tap-zone {
-          padding: 1px;
-        }
-        .zone-sub {
-          font-size: 10px;
-        }
       }
       .detail-scroll > * {
         flex-shrink: 0;
@@ -1193,7 +1103,7 @@
         <div class="login-body">
           <form class="login-box" id="login">
             <div class="login-brand">
-              <div class="brand-mark">书</div>
+              <img class="brand-mark" src="/favicon.svg?v=1" width="42" height="42" alt="" />
               <div>
                 <div class="brand-name">静阅 · 本地书库</div>
                 <div class="brand-sub">单人私密阅读 · Web 应用</div>
@@ -1435,7 +1345,7 @@
         </footer>
       </section>
 
-      <!-- 5. MANGA READER (VERTICAL / LTR: LEFT TO RIGHT) -->
+      <!-- 5. MANGA READER (VERTICAL) -->
       <section id="screen-manga" class="screen">
         <header class="app-topbar reader-hud-top">
           <div class="topbar-left">
@@ -1458,84 +1368,15 @@
                 <path d="M4 6h16M4 12h16M4 18h10" />
               </svg>
             </button>
-            <button
-              class="icon-btn"
-              id="btnMangaSettings"
-              title="更多"
-              aria-label="更多"
-              aria-controls="mangaSettingsPop"
-            >
-              <svg viewBox="0 0 24 24">
-                <circle cx="5" cy="12" r="1.5" fill="currentColor" />
-                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-                <circle cx="19" cy="12" r="1.5" fill="currentColor" />
-              </svg>
-            </button>
           </div>
         </header>
 
-        <div id="mangaSettingsPop" class="popover settings-pop">
-          <div class="set-row">
-            <span>阅读</span>
-            <div class="set-controls">
-              <button class="mini-btn" data-fit="width">适应宽度</button>
-              <button class="mini-btn" data-fit="screen">适应屏幕</button>
-            </div>
-          </div>
-          <div class="set-row">
-            <span>底色</span>
-            <div class="set-controls">
-              <button class="mini-btn active" data-mbg="dark">纯黑</button>
-              <button class="mini-btn" data-mbg="gray">深灰</button>
-              <button class="mini-btn" data-mbg="paper">纸色</button>
-            </div>
-          </div>
-          <button class="pop-item" id="btnToggleGuides">
-            显示 / 隐藏翻页热区提示<span id="guideLabel">开</span>
-          </button>
-          <div class="pop-divider"></div>
-          <div class="pop-meta" id="mangaFileSource">
-            向下连续阅读 · 右侧或 → 下一页
-          </div>
-        </div>
-
         <main class="manga-stage" id="mangaStage">
-          <!-- LTR 3-zone tap overlay -->
-          <div class="tap-zones tap-guides" id="tapZones">
-            <button
-              class="tap-zone"
-              id="zonePrev"
-              aria-label="上一页（点击左侧）"
-            >
-              <span class="zone-label"
-                >← 上一页<br /><span class="zone-sub">点左侧 / 键 ←</span></span
-              >
-            </button>
-            <button
-              class="tap-zone"
-              id="zoneMenu"
-              aria-label="显示或隐藏工具栏（点击中间）"
-            >
-              <span class="zone-label"
-                >工具栏<br /><span class="zone-sub">点中间隐藏/显示</span></span
-              >
-            </button>
-            <button
-              class="tap-zone"
-              id="zoneNext"
-              aria-label="下一页（点击右侧）"
-            >
-              <span class="zone-label"
-                >下一页 →<br /><span class="zone-sub">点右侧 / 键 →</span></span
-              >
-            </button>
-          </div>
           <div class="manga-page-frame" id="mangaPageFrame"></div>
         </main>
 
-        <!-- LTR Bottom HUD: Left = Prev page, Right = Next page -->
         <footer class="reader-hud-bottom">
-          <div class="ltr-track" title="从左往右阅读进度">
+          <div class="ltr-track" title="本话阅读进度">
             <div class="ltr-fill" id="mangaLtrFill"></div>
           </div>
           <div class="hud-bottom-row">

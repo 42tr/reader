@@ -37,13 +37,8 @@ const compactManga = matchMedia(
 );
 function mangaToolbar() {
   const compact = compactManga.matches;
-  const menu = $("mangaSettingsPop");
-  const shortcut = $("btnMangaToNovel");
-  menu.classList.remove("open");
   $("screen-manga").querySelector("footer").hidden = compact;
-  shortcut.className = compact ? "pop-item" : "cross-switch-pill";
-  shortcut.textContent = compact ? "看小说" : "看本作小说";
-  (compact ? menu : $("btnMangaToc").parentElement).prepend(shortcut);
+  $("btnMangaToNovel").hidden = compact || !work?.novel.length;
   if (screen === "manga") header();
 }
 mangaToolbar();
@@ -347,7 +342,7 @@ click("btnToggleTheme", () => {
   prefs.theme = prefs.theme === "dark" ? "light" : "dark";
   theme();
 });
-function detail(mode) {
+function detail(mode, selected = false) {
   const w = work;
   tab = w[mode]?.length ? mode : w.novel.length ? "novel" : "manga";
   show("detail");
@@ -365,12 +360,12 @@ function detail(mode) {
     b.textContent = (m === "novel" ? "小说" : "漫画") + " (" + n + ")";
     b.disabled = !n;
     b.classList.toggle("active", m === tab);
-    b.onclick = () => detail(m);
+    b.onclick = () => detail(m, true);
   }
-  label(
-    "chapterGroupLabel",
-    tab === "novel" ? "小说目录 · TXT" : "漫画目录 · 从左往右",
-  );
+  // An explicit tab choice targets that format. Otherwise resume the latest
+  // position across devices, even if the shelf was already open.
+  $("detailResumeBtn").onclick = () => resume(w, selected ? tab : undefined);
+  label("chapterGroupLabel", tab === "novel" ? "小说目录 · TXT" : "漫画目录");
   $("chapterList").classList.toggle("manga-grid", tab === "manga");
   rows("chapterList");
 }
@@ -449,7 +444,6 @@ async function resume(source, target) {
     if (current()) pendingResume = null;
   }
 }
-click("detailResumeBtn", () => resume(work));
 all("[data-back]").forEach(
   (b) =>
     (b.onclick = () => {
@@ -556,19 +550,9 @@ addEventListener("focus", () => {
 function settings() {
   $("novelArticle").style.fontSize = (prefs.size || 16) + "px";
   $("novelArticle").style.lineHeight = prefs.lh || "1.9";
-  $("mangaStage").className =
-    "manga-stage bg-" +
-    (prefs.mbg || "dark") +
-    (prefs.fit === "screen" ? " fit-screen" : "");
-  label(
-    "mangaFileSource",
-    (prefs.fit === "screen" ? "单页" : "向下连续阅读") + " · 右侧或 → 下一页",
-  );
   for (const [k, v] of Object.entries({
     rtheme: "light",
     lh: "1.9",
-    mbg: "dark",
-    fit: "width",
   }))
     all("[data-" + k + "]").forEach((b) =>
       b.classList.toggle("active", b.dataset[k] === (prefs[k] || v)),
@@ -585,7 +569,7 @@ function layout(f) {
     pump(stream);
   }
 }
-for (const b of all("[data-rtheme],[data-lh],[data-mbg],[data-fit]"))
+for (const b of all("[data-rtheme],[data-lh]"))
   b.onclick = () => layout(() => Object.assign(prefs, b.dataset));
 click("fontPlus", () =>
   layout(() => (prefs.size = Math.min(30, Number(prefs.size || 16) + 1))),
@@ -640,10 +624,7 @@ function header() {
     $("btnNextNovel").disabled = index === work.novel.length - 1;
   } else {
     label("mangaHeaderTitle", compactManga.matches ? it.title : title);
-    label(
-      "mangaProgress",
-      "第 " + (page + 1) + " / " + it.files.length + " 页 · 从左往右",
-    );
+    label("mangaProgress", "第 " + (page + 1) + " / " + it.files.length + " 页");
     $("mangaLtrFill").style.width = ((page + 1) / it.files.length) * 100 + "%";
     $("btnMangaNext").disabled = !adjacent(1);
     $("btnMangaPrev").disabled = !adjacent(-1);
@@ -651,7 +632,7 @@ function header() {
 }
 function span(s) {
   const h = s.active.offsetHeight;
-  return Math.max(1, adjacent(1) && !s.single ? h : h - s.box.clientHeight);
+  return Math.max(1, adjacent(1) ? h : h - s.box.clientHeight);
 }
 function ratio() {
   if (!stream) return 0;
@@ -670,6 +651,7 @@ function align(s, r = 0) {
   s.fraction = r;
 }
 function mark(s, node) {
+  s.active?.style.removeProperty("min-height");
   s.active?.classList.remove("reading");
   s.active = node;
   node.classList.add("reading");
@@ -703,8 +685,6 @@ function windowAround(s) {
     if (String(at?.coord) !== String(c))
       s.list.insertBefore(leaf(c), at || null);
   }
-  s.single = screen === "manga" && prefs.fit === "screen";
-  for (const n of s.list.children) n.hidden = s.single && n !== s.active;
 }
 async function fill(s, node) {
   if (!node || node.loaded || node.failed || s !== stream) return;
@@ -740,6 +720,7 @@ async function fill(s, node) {
         node.replaceChildren(el("h1", "novel-ch-title", it.title), content);
       } else {
         const img = new Image();
+        img.draggable = false;
         img.alt = it.title + " 第 " + (j + 1) + " 页";
         const loaded = new Promise((resolve, reject) => {
           img.onload = resolve;
@@ -812,7 +793,7 @@ async function pump(s) {
     )
       break;
     await fill(s, n);
-    if (!n.loaded || (s.single && n !== active)) return;
+    if (!n.loaded) return;
   }
 }
 function moveTo(s, node, jump) {
@@ -830,7 +811,7 @@ function moveTo(s, node, jump) {
 }
 function changed() {
   const s = stream;
-  if (!s || s.single || s.box.scrollTop === lastTop) return;
+  if (!s || s.box.scrollTop === lastTop) return;
   lastTop = s.box.scrollTop;
   const nodes = [...s.list.children];
   const n = nodes.findLast((n) => n.offsetTop <= lastTop + 1) || nodes[0];
@@ -853,10 +834,9 @@ function read(mode, i, j, restoring = false, resumeAction) {
   index = i ?? pos?.index ?? 0;
   const same = pos?.index === index;
   page = j ?? (same ? pos.page : 0);
-  $("btnMangaToNovel").hidden = !work.novel.length;
+  $("btnMangaToNovel").hidden = compactManga.matches || !work.novel.length;
   $("btnNovelToManga").hidden = !work.manga.length;
   const novel = mode === "novel";
-  if (!novel) guides(!prefs.guided);
   const s = (stream = {
     box: novel ? body : stage,
     list: $(novel ? "novelArticle" : "mangaPageFrame"),
@@ -868,9 +848,17 @@ function read(mode, i, j, restoring = false, resumeAction) {
   mark(s, node);
   windowAround(s);
   align(s, s.fraction);
+  let width = s.box.clientWidth;
   s.observer = new ResizeObserver(() => {
     if (s === stream) {
-      align(s, s.fraction);
+      if (novel || width !== s.box.clientWidth) {
+        width = s.box.clientWidth;
+        s.active.style.removeProperty("min-height");
+        align(s, s.fraction);
+      } else {
+        // Keep the exact pixel offset on height-only changes (toolbar, browser UI).
+        s.fraction = ratio();
+      }
       header();
     }
   });
@@ -882,34 +870,38 @@ function read(mode, i, j, restoring = false, resumeAction) {
   pump(s);
 }
 stage.onscroll = changed;
-let touch;
+// A scroll, pinch, drag or long press must not toggle the toolbar.
+let tap;
 stage.addEventListener("pointerdown", (e) => {
-  touch = { y: e.clientY, moved: false };
+  tap = e.isPrimary && e.button === 0 && !e.target.closest("button") ? e : null;
 });
-stage.addEventListener("pointermove", (e) => {
-  if (touch && Math.abs(e.clientY - touch.y) > 8) touch.moved = true;
-});
-stage.addEventListener("pointercancel", () => {
-  if (touch) touch.moved = true;
-});
-stage.addEventListener(
-  "click",
-  (e) => {
-    if (e.detail && touch?.moved) {
-      e.stopPropagation();
-      e.preventDefault();
-    }
-    touch = null;
-  },
-  true,
-);
-function guides(on) {
-  $("tapZones").classList.toggle("tap-guides", on);
-  label("guideLabel", on ? "开" : "关");
-  if (!on) prefs.guided = "1";
+function trackTap(e) {
+  if (
+    tap &&
+    (tap.pointerId !== e.pointerId ||
+      Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > 8)
+  )
+    tap = null;
 }
+stage.addEventListener("pointermove", trackTap);
+stage.addEventListener("pointerup", trackTap);
+for (const event of ["pointercancel", "contextmenu", "wheel", "scroll"])
+  stage.addEventListener(event, () => (tap = null), { passive: true });
+stage.addEventListener("click", (e) => {
+  const start = tap;
+  tap = null;
+  if (!start || e.timeStamp - start.timeStamp > 500 || screen !== "manga") return;
+  // At the very end the larger viewport would otherwise clamp scrollTop.
+  const leaf = stream.active;
+  const top = stage.scrollTop;
+  const offset = top - leaf.offsetTop;
+  const hidden = frame.classList.toggle("hud-hidden");
+  if (hidden && !adjacent(1) && offset > 0)
+    leaf.style.minHeight = `calc(100cqh + ${offset}px)`;
+  else leaf.style.removeProperty("min-height");
+  if (stage.scrollTop !== top) stage.scrollTop = top;
+});
 function step(d) {
-  guides(false);
   const target = adjacent(d);
   if (target)
     moveTo(
@@ -925,16 +917,8 @@ function hud() {
   layout(() => frame.classList.toggle("hud-hidden"));
 }
 click("novelBody", hud);
-click("zoneMenu", () => {
-  guides(false);
-  hud();
-});
-click("btnToggleGuides", () => {
-  guides(!$("tapZones").classList.contains("tap-guides"));
-  closePanels();
-});
-for (const id of ["zoneNext", "btnMangaNext"]) click(id, () => step(1));
-for (const id of ["zonePrev", "btnMangaPrev"]) click(id, () => step(-1));
+click("btnMangaNext", () => step(1));
+click("btnMangaPrev", () => step(-1));
 function chapterStep(direction) {
   flush();
   const next =
@@ -954,7 +938,6 @@ for (const [btn, pop] of Object.entries({
   btnDetailMore: "detailPopover",
   btnLibMore: "libPopover",
   btnNovelSettings: "novelSettingsPop",
-  btnMangaSettings: "mangaSettingsPop",
 })) {
   click(btn, (e) => {
     e.stopPropagation();

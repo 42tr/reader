@@ -102,7 +102,10 @@ def check(engine, scenario):
                     "#novelText", "e=>e.parentElement.offsetHeight"
                 )
                 assert abs(saved["ratio"] * height - 400) < 2
-            p.click("#zoneNext" if manga else "#btnNextNovel")
+            if manga:
+                p.keyboard.press("ArrowRight")
+            else:
+                p.click("#btnNextNovel")
             p.wait_for_timeout(300)
             assert pos()[field] == 1
         p.unroute_all()

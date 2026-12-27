@@ -18,17 +18,28 @@ def check_toolbar(p, width, height):
     mobile = (width, height) in [(320, 568), (390, 844), (844, 390), (568, 320)]
     assert p.is_visible("#screen-manga footer") == (not mobile)
     assert p.is_visible("#btnMangaToNovel") == (not mobile)
+    assert not p.locator("#btnMangaSettings,#mangaSettingsPop,.tap-zone").count()
+    for x in (10, width / 2, width - 10):
+        top = p.evaluate("mangaStage.scrollTop")
+        for hidden in (True, False):
+            p.touchscreen.tap(x, height / 2)
+            p.wait_for_timeout(100)
+            assert p.is_hidden("#screen-manga header") == hidden
+            assert abs(p.evaluate("mangaStage.scrollTop") - top) < 1
+            if hidden or mobile:
+                assert p.evaluate("""()=>Math.abs(mangaStage.getBoundingClientRect().bottom-innerHeight)<0.1 &&
+                    mangaStage.contains(document.elementFromPoint(innerWidth*.9,innerHeight-1))""")
     if not mobile:
         assert p.is_visible("#mangaProgress") and p.is_visible("#mangaLtrFill")
         return
     assert p.inner_text("#mangaHeaderTitle") == long_title
-    controls = p.locator("#screen-manga header button")
+    controls = p.locator("#screen-manga header button:visible")
     assert controls.evaluate_all("els=>els.map(e=>e.getAttribute('aria-label'))") == [
-        "返回作品", "选话目录", "更多"
+        "返回作品", "选话目录"
     ]
     assert p.evaluate("""()=>{
         const header=document.querySelector('#screen-manga header');
-        const items=[...header.querySelectorAll('button,span')];
+        const items=[...header.querySelectorAll('button,span')].filter(e=>e.offsetWidth);
         const rects=items.map(e=>e.getBoundingClientRect());
         return items.every((e,i)=>{
             const r=rects[i];
@@ -37,28 +48,10 @@ def check_toolbar(p, width, height):
                     r.width>0 && e.scrollWidth>r.width && getComputedStyle(e).textOverflow==='ellipsis');
         });
     }""")
-    for fit in ("screen", "width"):
-        p.tap("#btnMangaSettings")
-        assert p.inner_text("#mangaSettingsPop #btnMangaToNovel") == "看小说"
-        p.tap(f"[data-fit={fit}]")
-        p.tap("#btnMangaSettings")
-        for hidden in (False, True):
-            p.wait_for_function("""hidden=>{
-                const s=document.querySelector('#mangaStage').getBoundingClientRect();
-                const h=document.querySelector('#screen-manga header').getBoundingClientRect();
-                return s.top===(hidden ? 0 : h.bottom) && Math.abs(s.bottom-innerHeight)<0.1 &&
-                    document.elementFromPoint(innerWidth*.9,innerHeight-1).id==='zoneNext';
-            }""", arg=hidden)
-            assert p.is_hidden("#screen-manga header") == hidden
-            p.touchscreen.tap(width / 2, height / 2)
-    p.tap("#btnMangaSettings")
     p.set_viewport_size({"width": 1280, "height": 800})
     p.wait_for_selector("header #btnMangaToNovel")
-    assert p.is_hidden("#mangaSettingsPop")
-    p.tap("#btnMangaSettings")
     p.set_viewport_size({"width": width, "height": height})
-    p.wait_for_selector("#mangaSettingsPop #btnMangaToNovel", state="attached")
-    assert p.is_hidden("#mangaSettingsPop")
+    p.wait_for_selector("header #btnMangaToNovel", state="hidden")
 
 
 with service() as (url, pw, w, db), sync_playwright() as play:
@@ -111,19 +104,13 @@ with service() as (url, pw, w, db), sync_playwright() as play:
                 and abs(size[3] - width * 4 / 3) < 1
             )
             assert novel[2] == width - (48 if width >= 720 else 28)
-            zones = p.evaluate(
-                """()=>['zonePrev','zoneMenu','zoneNext'].map(id=>document.getElementById(id).getBoundingClientRect().width)"""
-            )
-            assert all(
-                abs(n - width * k) < 1 for n, k in zip(zones, [0.35, 0.30, 0.35])
-            )
             p.eval_on_selector(
                 "#mangaStage",
                 "e=>e.scrollTop=e.querySelector('.reading').offsetTop+Math.max(0,e.querySelector('.reading img').height-e.clientHeight)",
             )
             p.wait_for_timeout(180)
             assert p.evaluate(
-                """()=>{const s=document.querySelector('#mangaStage').getBoundingClientRect(),i=document.querySelector('.reading img').getBoundingClientRect(); return i.bottom<=s.bottom+1 && document.elementFromPoint(s.width*.9,s.y+s.height/2).id==='zoneNext'}"""
+                """()=>{const s=document.querySelector('#mangaStage').getBoundingClientRect(),i=document.querySelector('.reading img').getBoundingClientRect(); return i.bottom<=s.bottom+1 && mangaStage.contains(document.elementFromPoint(s.width*.9,s.y+s.height/2))}"""
             )
             print(
                 engine.name,
@@ -138,6 +125,23 @@ with service() as (url, pw, w, db), sync_playwright() as play:
                 flush=True,
             )
             check_toolbar(p, width, height)
+            if (width, height) == sizes[-1]:
+                p.tap("#btnMangaToc")
+                p.tap("#drawerList button:last-child")
+                p.keyboard.press("ArrowRight")
+                p.wait_for_function("""()=>document.querySelector('.reading img')?.naturalWidth &&
+                    document.querySelector('#btnMangaNext').disabled""")
+                p.evaluate("mangaStage.scrollTop=mangaStage.scrollHeight")
+                p.wait_for_timeout(250)
+                top = p.evaluate("mangaStage.scrollTop")
+                for x in (15, width - 15):
+                    p.touchscreen.tap(x, height / 2)
+                    p.wait_for_timeout(250)
+                    assert p.evaluate("mangaStage.scrollTop") == top
+                # Both browser engines share this temporary library.
+                p.tap("#btnMangaToc")
+                p.tap("#drawerList button:first-child")
+                p.wait_for_function("()=>!Object.keys(localStorage).some(k=>k.startsWith('jy.pending.'))")
             p.click("#screen-manga [data-back]")
             p.click("#screen-detail [data-back]")
         b.close()

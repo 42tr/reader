@@ -283,8 +283,7 @@ def variants(b):
         and page.is_disabled("#btnMangaNext")
     )
     page.set_viewport_size({"width": 390, "height": 844})
-    page.click("#btnMangaSettings")
-    assert page.is_visible("#btnToggleGuides")
+    assert not page.locator("#screen-manga .popover").count()
     assert page.is_hidden("#btnMangaToNovel")
     page.context.close()
     stop()
@@ -374,23 +373,18 @@ def browser(browser, width, height):
     image(0, 0)
     check("manga")
     assert page.is_disabled("#btnMangaPrev")
-    assert page.locator(".tap-guides").count()
-    page.mouse.click(width * 0.85, height * 0.5)
+    assert not page.locator("#tapZones,#btnMangaSettings,#mangaSettingsPop").count()
+    for x in (0.95, 0.05, 0.5):
+        for hidden in (True, False):
+            page.mouse.click(width * x, height * 0.5)
+            image(0, 0)
+            assert bool(page.locator(".hud-hidden").count()) == hidden
+    page.keyboard.press("ArrowRight")
     image(0, 1)
-    assert not page.locator(".tap-guides").count()
     page.keyboard.press("ArrowRight")
     image(1, 0)
     page.keyboard.press("ArrowLeft")
     image(0, 1)
-    page.mouse.click(width * 0.14, height * 0.5)
-    image(0, 0)
-    click("#zoneMenu")
-    assert page.locator(".hud-hidden").count()
-    click("#zoneMenu")
-    click("#btnMangaSettings")
-    click("[data-mbg=paper]")
-    click("#btnToggleGuides")
-    click("#zoneNext")
     click("#btnMangaToc")
     check("manga")
     click("#drawerList button:last-child")
@@ -405,17 +399,19 @@ def browser(browser, width, height):
         click("#btnMangaNext")
     else:
         assert page.is_hidden("#screen-manga footer")
-        click("#zoneNext")
+        page.keyboard.press("ArrowRight")
     image(1, 1)
     assert page.is_disabled("#btnMangaNext")
     if width < 720:
-        click("#btnMangaSettings")
+        click("#screen-manga [data-back]")
+        click("#segNovel")
+        click("#detailResumeBtn")
     else:
         click("#btnMangaPrev")
         image(1, 0)
         click("#btnMangaNext")
         image(1, 1)
-    click("#btnMangaToNovel")
+        click("#btnMangaToNovel")
     page.wait_for_selector("#novelText p")
     assert page.eval_on_selector("#novelBody", "e=>e.scrollTop") > 300
     page.wait_for_timeout(300)
@@ -433,7 +429,7 @@ def browser(browser, width, height):
     page.reload()
     image(1, 1)
     check("manga")
-    assert page.locator(".bg-paper").count() and not page.locator(".tap-guides").count()
+    assert not page.locator(".bg-paper,.tap-guides").count()
     click("#screen-manga [data-back]")
     click("#screen-detail [data-back]")
     click("#btnLibMore")
@@ -445,7 +441,7 @@ def browser(browser, width, height):
         "PASS Chrome",
         width,
         height,
-        "all screens, controls, LTR, chapters, modes, resume and reload",
+        "all screens, controls, canvas taps, chapters, modes, resume and reload",
     )
 
 

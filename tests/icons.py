@@ -57,7 +57,14 @@ def check_browser(browser, url, password, width, height):
     page.set_default_timeout(5000)
     page.goto(url)
     page.wait_for_selector(".brand-mark")
-    assert page.inner_text(".brand-mark").strip()
+    assert page.evaluate("""async () => {
+        const mark = document.querySelector('.brand-mark');
+        await mark.decode();
+        const rect = mark.getBoundingClientRect();
+        return mark.src === document.querySelector('link[type="image/svg+xml"]').href &&
+            mark.alt === '' && mark.naturalWidth && rect.width === 42 && rect.height === 42 &&
+            !document.querySelector('.login-brand').innerText.startsWith('书');
+    }""")
     links = page.evaluate("""async () => Promise.all(
         [...document.querySelectorAll('link[rel=icon], link[rel=apple-touch-icon]')]
         .map(async link => {
@@ -87,14 +94,17 @@ def check_browser(browser, url, password, width, height):
     check_glyphs(page, "novel", 3)
     page.tap("#btnNovelToManga")
     page.wait_for_selector(".reading img")
-    check_glyphs(page, "manga", 3)
+    check_glyphs(page, "manga", 2)
     page.tap("#btnMangaToc")
     page.wait_for_selector("#drawerList .current")
     page.tap("#btnCloseDrawer")
     assert page.is_visible("#screen-manga footer") == (width >= 720)
     if width < 720:
-        page.tap("#btnMangaSettings")
-    page.tap("#btnMangaToNovel")
+        page.tap("#screen-manga [data-back]")
+        page.tap("#segNovel")
+        page.tap("#detailResumeBtn")
+    else:
+        page.tap("#btnMangaToNovel")
     page.wait_for_selector("#novelText p")
     page.tap("#screen-novel [data-back]")
     page.wait_for_selector("#screen-detail.active")

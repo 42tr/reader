@@ -133,7 +133,7 @@ def check_browser(engine):
             )
         with p.expect_navigation(wait_until="load"):
             p.evaluate(
-                """()=>{for(let i=0;i<3;i++)document.querySelector('#zoneNext').click();location.reload()}"""
+                """()=>{for(let i=0;i<3;i++)window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));location.reload()}"""
             )
         verify_last(p)
         p.close()
@@ -154,8 +154,9 @@ def check_browser(engine):
     p = new()
     p.click(".quick-resume")
     verify_last(p)
-    p.click("#btnMangaSettings")
-    p.click("#btnMangaToNovel")
+    p.click("#screen-manga [data-back]")
+    p.click("#segNovel")
+    p.click("#detailResumeBtn")
     p.wait_for_selector("#novelText p")
     assert (
         abs(

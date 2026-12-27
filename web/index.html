@@ -845,6 +845,16 @@
       }
 
       /* ================= 5. MANGA READER (VERTICAL / LTR) ================= */
+      .hud-hidden #screen-manga .reader-hud-top {
+        visibility: hidden;
+      }
+      #mangaSettingsPop {
+        top: 50px;
+        right: max(12px, env(safe-area-inset-right));
+      }
+      #mangaSettingsPop > * {
+        flex-shrink: 0;
+      }
       .manga-stage,
       .reader-body {
         container-type: size;
@@ -1439,7 +1449,7 @@
               class="icon-btn"
               id="btnMangaToc"
               title="选话目录"
-              aria-label="目录"
+              aria-label="选话目录"
             >
               <svg viewBox="0 0 24 24">
                 <path d="M4 6h16M4 12h16M4 18h10" />
@@ -1448,8 +1458,9 @@
             <button
               class="icon-btn"
               id="btnMangaSettings"
-              title="阅读设置"
-              aria-label="设置"
+              title="更多"
+              aria-label="更多"
+              aria-controls="mangaSettingsPop"
             >
               <svg viewBox="0 0 24 24">
                 <circle cx="5" cy="12" r="1.5" fill="currentColor" />
@@ -1500,10 +1511,10 @@
             <button
               class="tap-zone"
               id="zoneMenu"
-              aria-label="显示或隐藏菜单（点击中间）"
+              aria-label="显示或隐藏工具栏（点击中间）"
             >
               <span class="zone-label"
-                >菜单<br /><span class="zone-sub">点中间隐藏/显示</span></span
+                >工具栏<br /><span class="zone-sub">点中间隐藏/显示</span></span
               >
             </button>
             <button

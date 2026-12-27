@@ -282,6 +282,10 @@ def variants(b):
         and page.is_disabled("#btnMangaPrev")
         and page.is_disabled("#btnMangaNext")
     )
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.click("#btnMangaSettings")
+    assert page.is_visible("#btnToggleGuides")
+    assert page.is_hidden("#btnMangaToNovel")
     page.context.close()
     stop()
     assert snapshot(empty) == before
@@ -369,6 +373,7 @@ def browser(browser, width, height):
     click("#btnNovelToManga")
     image(0, 0)
     check("manga")
+    assert page.is_disabled("#btnMangaPrev")
     assert page.locator(".tap-guides").count()
     page.mouse.click(width * 0.85, height * 0.5)
     image(0, 1)
@@ -390,9 +395,26 @@ def browser(browser, width, height):
     check("manga")
     click("#drawerList button:last-child")
     image(1, 0)
-    click("#btnMangaNext")
+    if width >= 720:
+        assert page.is_visible("#btnMangaToNovel")
+        assert page.is_visible("#btnMangaNext")
+        assert page.eval_on_selector(
+            ".ltr-fill",
+            "e=>Math.abs(e.getBoundingClientRect().left-e.parentNode.getBoundingClientRect().left)<1",
+        )
+        click("#btnMangaNext")
+    else:
+        assert page.is_hidden("#screen-manga footer")
+        click("#zoneNext")
     image(1, 1)
     assert page.is_disabled("#btnMangaNext")
+    if width < 720:
+        click("#btnMangaSettings")
+    else:
+        click("#btnMangaPrev")
+        image(1, 0)
+        click("#btnMangaNext")
+        image(1, 1)
     click("#btnMangaToNovel")
     page.wait_for_selector("#novelText p")
     assert page.eval_on_selector("#novelBody", "e=>e.scrollTop") > 300

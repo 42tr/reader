@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import requests
 from fixture import service
 from playwright.sync_api import sync_playwright
 
@@ -10,7 +13,63 @@ sizes = [
     (844, 390),
     (568, 320),
 ]
+
+def check_toolbar(p, width, height):
+    mobile = (width, height) in [(320, 568), (390, 844), (844, 390), (568, 320)]
+    assert p.is_visible("#screen-manga footer") == (not mobile)
+    assert p.is_visible("#btnMangaToNovel") == (not mobile)
+    if not mobile:
+        assert p.is_visible("#mangaProgress") and p.is_visible("#mangaLtrFill")
+        return
+    assert p.inner_text("#mangaHeaderTitle") == long_title
+    controls = p.locator("#screen-manga header button")
+    assert controls.evaluate_all("els=>els.map(e=>e.getAttribute('aria-label'))") == [
+        "返回作品", "选话目录", "更多"
+    ]
+    assert p.evaluate("""()=>{
+        const header=document.querySelector('#screen-manga header');
+        const items=[...header.querySelectorAll('button,span')];
+        const rects=items.map(e=>e.getBoundingClientRect());
+        return items.every((e,i)=>{
+            const r=rects[i];
+            return r.left >= (i ? rects[i-1].right : 0) && r.right <= innerWidth &&
+                (e.matches('button') ? r.width>=44 && r.height>=44 :
+                    r.width>0 && e.scrollWidth>r.width && getComputedStyle(e).textOverflow==='ellipsis');
+        });
+    }""")
+    for fit in ("screen", "width"):
+        p.tap("#btnMangaSettings")
+        assert p.inner_text("#mangaSettingsPop #btnMangaToNovel") == "看小说"
+        p.tap(f"[data-fit={fit}]")
+        p.tap("#btnMangaSettings")
+        for hidden in (False, True):
+            p.wait_for_function("""hidden=>{
+                const s=document.querySelector('#mangaStage').getBoundingClientRect();
+                const h=document.querySelector('#screen-manga header').getBoundingClientRect();
+                return s.top===(hidden ? 0 : h.bottom) && Math.abs(s.bottom-innerHeight)<0.1 &&
+                    document.elementFromPoint(innerWidth*.9,innerHeight-1).id==='zoneNext';
+            }""", arg=hidden)
+            assert p.is_hidden("#screen-manga header") == hidden
+            p.touchscreen.tap(width / 2, height / 2)
+    p.tap("#btnMangaSettings")
+    p.set_viewport_size({"width": 1280, "height": 800})
+    p.wait_for_selector("header #btnMangaToNovel")
+    assert p.is_hidden("#mangaSettingsPop")
+    p.tap("#btnMangaSettings")
+    p.set_viewport_size({"width": width, "height": height})
+    p.wait_for_selector("#mangaSettingsPop #btnMangaToNovel", state="attached")
+    assert p.is_hidden("#mangaSettingsPop")
+
+
 with service() as (url, pw, w, db), sync_playwright() as play:
+    for resource in ("index.html", "app.js"):
+        path = "/" if resource == "index.html" else "/app.js"
+        assert requests.get(url + path).content == Path("web", resource).read_bytes()
+    long_title = "第1话" + "海边邮局的来信" * 10
+    (w / "manga/第1话").rename(w / "manga" / long_title)
+    session = requests.Session()
+    assert session.post(url + "/api/login", json={"password": pw}).ok
+    assert session.post(url + "/api/rescan").ok
     for engine in [play.webkit, play.chromium]:
         b = engine.launch(**({} if engine == play.webkit else {"channel": "chrome"}))
         p = b.new_page(has_touch=True)
@@ -78,6 +137,7 @@ with service() as (url, pw, w, db), sync_playwright() as play:
                 *size,
                 flush=True,
             )
+            check_toolbar(p, width, height)
             p.click("#screen-manga [data-back]")
             p.click("#screen-detail [data-back]")
         b.close()

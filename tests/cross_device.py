@@ -97,6 +97,7 @@ def check_cross_device(webkit, chrome, url, password):
     a.click("#detailResumeBtn")
     manga(a, 1, 1)
     assert not writes
+    a.click("#btnMangaSettings")
     a.click("#btnMangaToNovel")
     novel(a, 2, 0.73)
     b.click("#zonePrev")
@@ -110,6 +111,7 @@ def check_cross_device(webkit, chrome, url, password):
     manga(a, 1, 1)
     a.click("#zonePrev")
     manga(a, 1, 0)
+    a.click("#btnMangaSettings")
     a.click("#btnMangaToNovel")
     novel(a, 2, 0.73)
     a.click("#btnNovelToc")

@@ -81,12 +81,9 @@ def run(browser, engine):
     p.wait_for_timeout(350)
     assert net == ["manga/0/0", "manga/0/1", "manga/0/2"], net
     assert state()["positions"]["manga"]["page"] == 0
-    assert p.is_disabled("#btnMangaPrev")
+    assert p.is_hidden("#screen-manga footer")
     assert "右侧" in p.inner_text("#zoneNext")
-    assert p.eval_on_selector(
-        ".ltr-fill",
-        "e=>Math.abs(e.getBoundingClientRect().left-e.parentNode.getBoundingClientRect().left)<1",
-    )
+    assert p.is_hidden(".ltr-fill")
     p.touchscreen.tap(340, 320)
     img(0, 1)
     p.touchscreen.tap(32, 320)
@@ -107,9 +104,9 @@ def run(browser, engine):
     img(0, 7)
     p.keyboard.press("ArrowRight")
     img(1, 0)
-    p.click("#btnMangaPrev")
+    p.tap("#zonePrev")
     img(0, 7)
-    p.click("#btnMangaNext")
+    p.tap("#zoneNext")
     img(1, 0)
     p.reload()
     img(1, 0)
@@ -186,6 +183,7 @@ def run(browser, engine):
     p.keyboard.press("ArrowRight")
     p.click(".reading.failed button")
     img(1, 4)
+    p.click("#btnMangaSettings")
     p.click("#btnMangaToNovel")
     p.wait_for_selector("#novelText p")
     p.route("**/novel/8*", lambda r: r.abort(), times=1)

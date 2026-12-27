@@ -154,6 +154,7 @@ def check_browser(engine):
     p = new()
     p.click(".quick-resume")
     verify_last(p)
+    p.click("#btnMangaSettings")
     p.click("#btnMangaToNovel")
     p.wait_for_selector("#novelText p")
     assert (

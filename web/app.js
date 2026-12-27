@@ -31,6 +31,23 @@ const reader = () => screen === "novel" || screen === "manga";
 const desktop = () => frame.classList.toggle("mode-desktop", innerWidth >= 720);
 desktop();
 addEventListener("resize", desktop);
+// Keep short phone landscapes compact without changing other screens.
+const compactManga = matchMedia(
+  "(width < 720px), (max-width: 1024px) and (max-height: 500px)",
+);
+function mangaToolbar() {
+  const compact = compactManga.matches;
+  const menu = $("mangaSettingsPop");
+  const shortcut = $("btnMangaToNovel");
+  menu.classList.remove("open");
+  $("screen-manga").querySelector("footer").hidden = compact;
+  shortcut.className = compact ? "pop-item" : "cross-switch-pill";
+  shortcut.textContent = compact ? "看小说" : "看本作小说";
+  (compact ? menu : $("btnMangaToc").parentElement).prepend(shortcut);
+  if (screen === "manga") header();
+}
+mangaToolbar();
+compactManga.addEventListener("change", mangaToolbar);
 function toast(t) {
   label("appToast", t);
   $("appToast").classList.add("show");
@@ -622,7 +639,7 @@ function header() {
     $("btnPrevNovel").disabled = !index;
     $("btnNextNovel").disabled = index === work.novel.length - 1;
   } else {
-    label("mangaHeaderTitle", title);
+    label("mangaHeaderTitle", compactManga.matches ? it.title : title);
     label(
       "mangaProgress",
       "第 " + (page + 1) + " / " + it.files.length + " 页 · 从左往右",
@@ -929,7 +946,10 @@ function chapterStep(direction) {
 click("btnPrevNovel", () => chapterStep(-1));
 click("btnNextNovel", () => chapterStep(1));
 click("btnNovelToManga", () => resume(work, "manga"));
-click("btnMangaToNovel", () => resume(work, "novel"));
+click("btnMangaToNovel", () => {
+  closePanels();
+  resume(work, "novel");
+});
 for (const [btn, pop] of Object.entries({
   btnDetailMore: "detailPopover",
   btnLibMore: "libPopover",

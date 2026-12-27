@@ -607,10 +607,13 @@ click("fontMinus", () =>
 );
 // Persist only encrypted compressed bytes. A reload must obtain the key from
 // authenticated /me again. IndexedDB failures never prevent online reading.
+const diskPages = 1024,
+  diskBytes = 512 * 1024 * 1024,
+  recordOverhead = 12 + 16; // AES-GCM nonce and authentication tag
 async function openImageStore(
   secret,
-  maxEntries = 128,
-  maxBytes = 96 * 1024 * 1024,
+  maxEntries = diskPages,
+  maxBytes = diskBytes,
 ) {
   if (!secret || !crypto.subtle) return null;
   const key = await crypto.subtle.importKey(
@@ -634,9 +637,9 @@ async function openImageStore(
     req.onerror = req.onblocked = reject;
   });
   db.onversionchange = () => db.close();
-  // Serialize accounting across tabs. Only the small FIFO of IDs and sizes
+  // Serialize accounting across tabs. Only the bounded list of IDs and sizes
   // is read on writes; reading an image fetches that one record only.
-  function update(id, record) {
+  function update(id, record, keep) {
     const tx = db.transaction(["images", "metadata"], "readwrite");
     const images = tx.objectStore("images");
     const metadata = tx.objectStore("metadata");
@@ -649,7 +652,9 @@ async function openImageStore(
       } else images.delete(id);
       let bytes = order.reduce((total, entry) => total + entry.size, 0);
       while (order.length > maxEntries || bytes > maxBytes) {
-        const oldest = order.shift();
+        // Prefer old works and pages behind us over unread pages.
+        const outside = order.findIndex((entry) => !keep?.has(entry.id));
+        const [oldest] = order.splice(Math.max(0, outside), 1);
         bytes -= oldest.size;
         images.delete(oldest.id);
       }
@@ -666,6 +671,17 @@ async function openImageStore(
     additionalData: new TextEncoder().encode(id + "/" + type),
   });
   return {
+    async sizes() {
+      return new Promise((resolve, reject) => {
+        const req = db
+          .transaction("metadata")
+          .objectStore("metadata")
+          .get("order");
+        req.onerror = reject;
+        req.onsuccess = () =>
+          resolve(new Map((req.result || []).map((e) => [e.id, e.size])));
+      });
+    },
     async get(id) {
       const record = await new Promise((resolve, reject) => {
         const req = db.transaction("images").objectStore("images").get(id);
@@ -680,16 +696,16 @@ async function openImageStore(
       );
       return new Blob([bytes], { type: record.type });
     },
-    async put(id, blob) {
-      // Reserve 12 bytes for the nonce and 16 for the authentication tag.
-      if (blob.size > 8 * 1024 * 1024 || blob.size + 28 > maxBytes) return;
+    async put(id, blob, keep) {
+      if (blob.size > 64 * 1024 * 1024 || blob.size + recordOverhead > maxBytes)
+        return;
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const data = await crypto.subtle.encrypt(
         params(id, iv, blob.type),
         key,
         await blob.arrayBuffer(),
       );
-      return update(id, { type: blob.type, iv, data });
+      return update(id, { type: blob.type, iv, data }, keep);
     },
     remove(id) {
       return update(id);
@@ -706,7 +722,8 @@ function imageCache(owner, secret) {
   const memory = new Map(),
     pending = new Map();
   const downloaded = new WeakSet();
-  let persistent = false;
+  let persistent = false,
+    protectedPages;
   const disk = openImageStore(secret)
     .then((store) => {
       persistent = !!store;
@@ -748,7 +765,16 @@ function imageCache(owner, secret) {
     get persistent() {
       return persistent;
     },
+    async sizes() {
+      if (!persistent) return;
+      try {
+        return await (await disk).sizes();
+      } catch {
+        persistent = false;
+      }
+    },
     cancelExcept(keep) {
+      protectedPages = keep;
       for (const [id, request] of pending) {
         if (!keep?.has(id)) {
           pending.delete(id);
@@ -797,7 +823,7 @@ function imageCache(owner, secret) {
     async persist(id, blob) {
       if (closed || !downloaded.delete(blob)) return;
       try {
-        await (await disk)?.put(id, blob);
+        await (await disk)?.put(id, blob, protectedPages);
       } catch {
         persistent = false;
       }
@@ -1076,8 +1102,7 @@ async function mangaPump(s) {
   const cache = images;
   const plan = [];
   let coord = s.active.coord;
-  for (let n = 0; coord && n <= 64; n++) {
-    if (coord[0] !== index && (coord[0] !== index + 1 || coord[1] >= 3)) break;
+  while (coord && coord[0] <= index + 1 && plan.length < diskPages) {
     plan.push(imageSource(coord));
     coord = neighbor(...coord, 1);
   }
@@ -1093,21 +1118,32 @@ async function mangaPump(s) {
     if (node) {
       await fill(s, node);
       if (!current()) return;
-      if (distance) bytes += node.bytes || 0;
-      if (node.bytes > 8 * 1024 * 1024) bytes = Infinity;
+      bytes += (node.bytes || 0) + recordOverhead;
       node = node.nextElementSibling;
       continue;
     }
     if (
-      bytes >= 48 * 1024 * 1024 ||
+      bytes >= diskBytes ||
       (!cache.persistent && (distance > 8 || bytes >= 6 * 1024 * 1024))
     )
       break;
+    // On a revisit, skip stored pages without decrypting the whole episode.
+    // Visible leaves always read and authenticate the actual record.
+    if (!s.ahead.has(id) && s.snapshotEpisode !== index) {
+      const sizes = await cache.sizes();
+      if (!current()) return;
+      s.snapshotEpisode = index;
+      for (const [key, size] of sizes || []) {
+        if (wanted.has(key) && !s.ahead.has(key))
+          s.ahead.set(key, size - recordOverhead);
+      }
+    }
     if (!s.ahead.has(id)) {
       try {
         const blob = await cache.get(id, url, true);
         if (!current()) return;
         s.ahead.set(id, blob.size);
+        if (bytes + blob.size + recordOverhead > diskBytes) break;
         await cache.persist(id, blob);
       } catch (error) {
         if (!current() || error.name === "AbortError") return;
@@ -1115,8 +1151,7 @@ async function mangaPump(s) {
       }
     }
     const size = s.ahead.get(id);
-    if (size > 8 * 1024 * 1024) break;
-    bytes += Math.max(0, size);
+    if (size >= 0) bytes += size + recordOverhead;
   }
 }
 async function pump(s) {

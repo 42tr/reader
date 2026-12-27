@@ -76,9 +76,10 @@ def run(browser, engine):
         "novel 0,1 only on open, scroll + back, chapter 3 restored 400px, <=3 nodes",
     )
     net.clear()
+    p.route("**/manga/1/4*", lambda r: r.abort())
     p.click("#btnNovelToManga")
     img(0, 0)
-    expected = [f"manga/0/{j}" for j in range(8)] + [f"manga/1/{j}" for j in range(3)]
+    expected = [f"manga/0/{j}" for j in range(8)] + [f"manga/1/{j}" for j in range(8)]
     for _ in range(100):
         if len(net) >= len(expected):
             break
@@ -106,7 +107,6 @@ def run(browser, engine):
         scroll("#mangaStage", ".reading+.leaf")
         img(0, n)
     assert net == expected, net
-    p.route("**/manga/1/4*", lambda r: r.abort())
     assert state()["positions"]["manga"]["index"] == 0
     scroll("#mangaStage", ".reading+.leaf")
     img(1, 0)
@@ -177,7 +177,7 @@ def run(browser, engine):
     print(
         "PASS",
         engine,
-        "manga episode + three ahead, no repeat requests, scrolling, both directions, toolbar taps, rotation and ignored legacy preferences",
+        "two full manga episodes, no repeat requests, scrolling, both directions, toolbar taps, rotation and ignored legacy preferences",
     )
     p.keyboard.press("ArrowRight")
     img(1, 2)

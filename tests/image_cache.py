@@ -229,7 +229,13 @@ def run(browser):
             await put('d', 50);
             if (await cache.get('b') || await cache.get('c')) return false;
             await put('large', 101);
-            return !(await cache.get('large')) && (await cache.get('d')).size===50;
+            if (await cache.get('large') || (await cache.get('d')).size!==50) return false;
+            cache.clear();
+            await put('active',1);
+            await put('old',1);
+            await cache.put('next',new Blob(['x']),new Set(['active','next']));
+            return !(await cache.get('old')) && (await cache.get('active')).size===1
+                && (await cache.get('next')).size===1;
         }""")
         print("PASS small entry and ciphertext byte quotas")
         p.add_init_script("""for (const name of ['indexedDB','localStorage','sessionStorage'])

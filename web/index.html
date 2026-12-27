@@ -1,0 +1,1552 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>静阅 · 本地书库</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--background, #ffffff);
+        color: var(--foreground, #171717);
+        font-family: var(
+          --font-sans,
+          -apple-system,
+          BlinkMacSystemFont,
+          "PingFang SC",
+          "Hiragino Sans GB",
+          "Microsoft YaHei",
+          sans-serif
+        );
+        -webkit-font-smoothing: antialiased;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .app-frame {
+        --app-bg: #faf9f6;
+        --app-surface: #ffffff;
+        --app-surface-2: #f2f0eb;
+        --app-text: #1c1b18;
+        --app-text-2: #68645d;
+        --app-text-3: #9a958b;
+        --app-border: rgba(28, 27, 24, 0.09);
+        --app-accent: #2f54eb;
+        --app-accent-soft: rgba(47, 84, 235, 0.1);
+        --app-accent-text: #2545c8;
+        --app-novel: #2f54eb;
+        --app-novel-bg: rgba(47, 84, 235, 0.09);
+        --app-manga: #c2571a;
+        --app-manga-bg: rgba(194, 87, 26, 0.1);
+
+        position: relative;
+        width: 100%;
+        height: 100vh;
+        height: 100dvh;
+        background: var(--app-bg);
+        color: var(--app-text);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .app-frame.theme-dark {
+        --app-bg: #141416;
+        --app-surface: #1d1d21;
+        --app-surface-2: #26262b;
+        --app-text: #ededeb;
+        --app-text-2: #a0a0a6;
+        --app-text-3: #6c6c74;
+        --app-border: rgba(255, 255, 255, 0.09);
+        --app-accent: #6c8eff;
+        --app-accent-soft: rgba(108, 142, 255, 0.16);
+        --app-accent-text: #9db4ff;
+        --app-novel: #8ca6ff;
+        --app-novel-bg: rgba(108, 142, 255, 0.15);
+        --app-manga: #f0945d;
+        --app-manga-bg: rgba(240, 148, 93, 0.16);
+      }
+      .app-frame.theme-sepia {
+        --app-bg: #f4ecd8;
+        --app-surface: #faf4e6;
+        --app-surface-2: #eae0c8;
+        --app-text: #2e261b;
+        --app-text-2: #6b5d47;
+        --app-text-3: #998971;
+        --app-border: rgba(46, 38, 27, 0.11);
+        --app-accent: #8c5222;
+        --app-accent-soft: rgba(140, 82, 34, 0.12);
+        --app-accent-text: #754218;
+      }
+
+      .screen {
+        display: none;
+        flex-direction: column;
+        height: 100%;
+        position: relative;
+      }
+      .screen.active {
+        display: flex;
+      }
+
+      .app-topbar {
+        height: 50px;
+        padding: 0 10px 0 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-bottom: 1px solid var(--app-border);
+        background: var(--app-bg);
+        flex-shrink: 0;
+        z-index: 10;
+      }
+      .topbar-left,
+      .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+      }
+      .topbar-title {
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .icon-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--app-text);
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.15s;
+      }
+      .icon-btn:hover {
+        background: var(--app-surface-2);
+      }
+      .icon-btn svg {
+        width: 19px;
+        height: 19px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .popover {
+        position: absolute;
+        top: 48px;
+        right: 12px;
+        min-width: 192px;
+        background: var(--app-surface);
+        border: 1px solid var(--app-border);
+        border-radius: 12px;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+        padding: 6px;
+        z-index: 30;
+        display: none;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .popover.open {
+        display: flex;
+      }
+      .pop-item {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--app-text);
+        font: inherit;
+        font-size: 13px;
+        padding: 9px 10px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+        text-align: left;
+      }
+      .pop-item:hover {
+        background: var(--app-surface-2);
+      }
+      .pop-item.danger {
+        color: #d9383a;
+      }
+      .pop-divider {
+        height: 1px;
+        background: var(--app-border);
+        margin: 4px 6px;
+      }
+      .pop-meta {
+        padding: 6px 10px;
+        font-size: 11.5px;
+        color: var(--app-text-3);
+        font-family: var(
+          --font-mono,
+          ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace
+        );
+        word-break: break-all;
+      }
+
+      /* ================= 1. SINGLE-USER LOGIN ================= */
+      .login-body {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        padding: 28px 24px;
+      }
+      .login-box {
+        width: 100%;
+        max-width: 296px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .login-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand-mark {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        background: var(--app-text);
+        color: var(--app-bg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 18px;
+      }
+      .brand-name {
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .brand-sub {
+        font-size: 12px;
+        color: var(--app-text-2);
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .field label {
+        font-size: 12px;
+        color: var(--app-text-2);
+        font-weight: 500;
+      }
+      .field input {
+        width: 100%;
+        height: 44px;
+        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface);
+        color: var(--app-text);
+        font: inherit;
+        font-size: 14px;
+        outline: none;
+      }
+      .field input:focus {
+        border-color: var(--app-accent);
+      }
+      .login-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12.5px;
+        color: var(--app-text-2);
+      }
+      .login-check {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+      }
+      .primary-btn {
+        appearance: none;
+        border: none;
+        height: 44px;
+        border-radius: 10px;
+        background: var(--app-text);
+        color: var(--app-bg);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 0.15s;
+      }
+      .primary-btn:hover {
+        opacity: 0.9;
+      }
+      .login-foot {
+        text-align: center;
+        font-size: 11.5px;
+        color: var(--app-text-3);
+      }
+
+      /* ================= 2. LIBRARY ================= */
+      .search-bar-wrap {
+        display: none;
+        padding: 8px 14px 4px;
+        background: var(--app-bg);
+      }
+      .search-bar-wrap.open {
+        display: block;
+      }
+      .search-input {
+        width: 100%;
+        height: 36px;
+        padding: 0 12px;
+        border-radius: 9px;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface);
+        color: var(--app-text);
+        font: inherit;
+        font-size: 13px;
+        outline: none;
+      }
+      .search-input:focus {
+        border-color: var(--app-accent);
+      }
+
+      .filter-strip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 10px 14px 8px;
+        overflow-x: auto;
+        flex-shrink: 0;
+      }
+      .chip {
+        appearance: none;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface);
+        color: var(--app-text-2);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 5px 11px;
+        border-radius: 999px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .chip.active {
+        background: var(--app-text);
+        color: var(--app-bg);
+        border-color: var(--app-text);
+      }
+
+      .lib-scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 4px 14px 20px;
+      }
+      .work-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .mode-desktop .work-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .work-card {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px;
+        background: var(--app-surface);
+        border: 1px solid var(--app-border);
+        border-radius: 14px;
+        cursor: pointer;
+        transition: border-color 0.15s;
+      }
+      .work-card:hover {
+        border-color: rgba(47, 84, 235, 0.35);
+      }
+      .work-cover {
+        width: 54px;
+        height: 74px;
+        border-radius: 8px;
+        flex-shrink: 0;
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+      }
+      .work-cover svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .work-info {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .work-title-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .unread-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--app-accent);
+        flex-shrink: 0;
+      }
+      .work-title {
+        font-size: 14.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .work-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 500;
+        padding: 1.5px 6px;
+        border-radius: 5px;
+      }
+      .badge.novel {
+        background: var(--app-novel-bg);
+        color: var(--app-novel);
+      }
+      .badge.manga {
+        background: var(--app-manga-bg);
+        color: var(--app-manga);
+      }
+      .work-progress {
+        font-size: 12px;
+        color: var(--app-text-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .quick-resume {
+        appearance: none;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface-2);
+        color: var(--app-text);
+        min-width: 44px;
+        height: 44px;
+        padding: 0 11px;
+        border-radius: 11px;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .quick-resume:hover {
+        background: var(--app-accent-soft);
+        border-color: var(--app-accent);
+        color: var(--app-accent-text);
+      }
+
+      /* ================= 3. WORK DETAIL ================= */
+      .detail-scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .detail-hero {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 12px;
+        background: var(--app-surface);
+        border: 1px solid var(--app-border);
+        border-radius: 14px;
+      }
+      .detail-cover {
+        width: 64px;
+        height: 88px;
+        border-radius: 9px;
+        overflow: hidden;
+        flex-shrink: 0;
+      }
+      .detail-cover svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .detail-meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .detail-name {
+        font-size: 16px;
+        font-weight: 650;
+      }
+      .detail-author {
+        font-size: 12px;
+        color: var(--app-text-2);
+      }
+      .detail-resume-btn {
+        appearance: none;
+        border: none;
+        background: var(--app-accent);
+        color: #fff;
+        height: 40px;
+        padding: 0 14px;
+        border-radius: 10px;
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+      .seg-control {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 4px;
+        background: var(--app-surface-2);
+        border-radius: 11px;
+      }
+      .seg-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--app-text-2);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        height: 36px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .seg-btn.active {
+        background: var(--app-surface);
+        color: var(--app-text);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+      .seg-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .chapter-group-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--app-text-3);
+        padding: 2px 4px;
+      }
+      .chapter-list {
+        display: flex;
+        flex-direction: column;
+        background: var(--app-surface);
+        border: 1px solid var(--app-border);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .mode-desktop .chapter-list.manga-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .chapter-row {
+        appearance: none;
+        border: none;
+        border-bottom: 1px solid var(--app-border);
+        background: transparent;
+        color: var(--app-text);
+        font: inherit;
+        width: 100%;
+        min-height: 46px;
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .chapter-row:last-child {
+        border-bottom: none;
+      }
+      .chapter-row:hover {
+        background: var(--app-surface-2);
+      }
+      .chapter-row.read .ch-name {
+        color: var(--app-text-2);
+      }
+      .chapter-row.current {
+        background: var(--app-accent-soft);
+      }
+      .chapter-row.current .ch-name {
+        color: var(--app-accent-text);
+        font-weight: 600;
+      }
+      .ch-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .ch-name {
+        font-size: 13.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ch-meta {
+        font-size: 11.5px;
+        color: var(--app-text-3);
+        flex-shrink: 0;
+      }
+
+      /* ================= 4. NOVEL READER (TXT) ================= */
+      .reader-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 0 14px;
+        cursor: pointer;
+      }
+      .mode-desktop .reader-body {
+        padding: 0 24px;
+      }
+      .novel-article {
+        width: 100%;
+        margin: 0 auto;
+        transition:
+          font-size 0.15s,
+          line-height 0.15s;
+      }
+      .novel-ch-title {
+        font-size: 1.24em;
+        font-weight: 700;
+        margin: 0 0 18px;
+      }
+      .novel-article p {
+        margin: 0 0 1.15em;
+        text-indent: 2em;
+        text-align: justify;
+      }
+      .reader-hint {
+        text-align: center;
+        font-size: 11px;
+        color: var(--app-text-3);
+        margin-top: 24px;
+      }
+
+      .reader-hud-top,
+      .reader-hud-bottom {
+        background: var(--app-surface);
+        transition:
+          transform 0.2s ease,
+          opacity 0.2s ease;
+        z-index: 15;
+      }
+      .reader-hud-top {
+        border-bottom: 1px solid var(--app-border);
+      }
+      .reader-hud-bottom {
+        padding: 8px 12px 10px;
+        border-top: 1px solid var(--app-border);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .hud-bottom-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .hud-hidden .reader-hud-top {
+        transform: translateY(-100%);
+        opacity: 0;
+        pointer-events: none;
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+      }
+      .hud-hidden .reader-hud-bottom {
+        transform: translateY(100%);
+        opacity: 0;
+        pointer-events: none;
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        right: 0;
+      }
+
+      .cross-switch-pill {
+        appearance: none;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface-2);
+        color: var(--app-text);
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 999px;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .cross-switch-pill:hover {
+        border-color: var(--app-accent);
+        color: var(--app-accent-text);
+      }
+
+      .nav-step-btn {
+        appearance: none;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface-2);
+        color: var(--app-text);
+        height: 34px;
+        padding: 0 11px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .nav-step-btn:hover {
+        background: var(--app-accent-soft);
+        color: var(--app-accent-text);
+      }
+      .nav-step-btn:disabled {
+        opacity: 0.38;
+        cursor: not-allowed;
+      }
+      .hud-progress {
+        font-size: 12px;
+        color: var(--app-text-2);
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+      }
+
+      .settings-pop {
+        min-width: 224px;
+        padding: 12px;
+        gap: 12px;
+      }
+      .set-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--app-text-2);
+      }
+      .set-controls {
+        display: flex;
+        gap: 6px;
+      }
+      .mini-btn {
+        appearance: none;
+        border: 1px solid var(--app-border);
+        background: var(--app-surface-2);
+        color: var(--app-text);
+        height: 30px;
+        min-width: 34px;
+        padding: 0 9px;
+        border-radius: 7px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .mini-btn.active {
+        background: var(--app-accent);
+        color: #fff;
+        border-color: var(--app-accent);
+      }
+
+      /* Slide-over TOC Drawer inside readers */
+      .drawer-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.36);
+        z-index: 35;
+        display: none;
+      }
+      .drawer-backdrop.open {
+        display: block;
+      }
+      .toc-drawer {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 268px;
+        max-width: 82%;
+        background: var(--app-surface);
+        border-left: 1px solid var(--app-border);
+        display: flex;
+        flex-direction: column;
+        z-index: 36;
+        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+      }
+      .drawer-head {
+        height: 48px;
+        padding: 0 12px 0 14px;
+        border-bottom: 1px solid var(--app-border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .drawer-list {
+        flex: 1;
+        overflow-y: auto;
+      }
+
+      /* ================= 5. MANGA READER (VERTICAL / LTR) ================= */
+      .manga-stage,
+      .reader-body {
+        container-type: size;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        overflow-anchor: none;
+        position: relative;
+        touch-action: pan-y pinch-zoom;
+      }
+      .manga-stage {
+        flex: 1;
+        user-select: none;
+        background: black;
+        scrollbar-width: none;
+      }
+      .manga-stage::-webkit-scrollbar {
+        display: none;
+      }
+      .manga-stage.bg-gray {
+        background: #26262a;
+      }
+      .manga-stage.bg-paper {
+        background: #e8e5de;
+      }
+      .manga-page-frame img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .manga-stage .waiting img {
+        display: none;
+      }
+      .manga-stage.fit-screen .leaf {
+        height: 100cqh;
+      }
+      .manga-stage.fit-screen img {
+        height: 100%;
+        object-fit: contain;
+      }
+      .leaf {
+        position: relative;
+        display: flow-root;
+      }
+      .leaf:last-child,
+      .leaf.waiting,
+      .leaf.failed {
+        min-height: 100cqh;
+      }
+      .leaf.waiting,
+      .leaf.failed {
+        display: grid;
+        place-items: center;
+        color: var(--app-text-2);
+      }
+      .manga-stage .leaf.waiting,
+      .manga-stage .leaf.failed {
+        color: #aaa;
+        aspect-ratio: 3/4;
+        width: 100%;
+      }
+      .leaf.failed button {
+        position: relative;
+        z-index: 8;
+      }
+      .novel-article .leaf {
+        padding: 20px 0 40px;
+      }
+      .novel-article .leaf + .leaf {
+        border-top: 1px solid var(--app-border);
+      }
+      .tap-zones {
+        position: sticky;
+        top: 0;
+        height: 0;
+        display: grid;
+        grid-template-columns: 35% 30% 35%;
+        z-index: 6;
+      }
+      .tap-zones button {
+        height: 100cqh;
+        touch-action: pan-y pinch-zoom;
+      }
+      .tap-zone {
+        appearance: none;
+        border: none;
+        background: transparent;
+        cursor: pointer;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+      .tap-zone:active {
+        background: rgba(255, 255, 255, 0.06);
+      }
+      .tap-guides .tap-zone {
+        background: rgba(20, 24, 34, 0.56);
+        border-right: 1px dashed rgba(255, 255, 255, 0.35);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 600;
+        flex-direction: column;
+        gap: 4px;
+        padding: 8px;
+        text-align: center;
+      }
+      .tap-guides .tap-zone:last-child {
+        border-right: none;
+      }
+      .tap-guides .zone-label {
+        opacity: 1;
+      }
+      .zone-label {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+      }
+      .zone-sub {
+        font-size: 10.5px;
+        font-weight: 400;
+        opacity: 0.85;
+      }
+
+      /* LTR progress track (fills from left to right!) */
+      .ltr-track {
+        height: 4px;
+        border-radius: 999px;
+        background: var(--app-surface-2);
+        overflow: hidden;
+        display: flex;
+        justify-content: flex-start;
+      }
+      .ltr-fill {
+        height: 100%;
+        background: var(--app-accent);
+        border-radius: 999px;
+        transition: width 0.2s ease;
+      }
+
+      .app-toast {
+        position: absolute;
+        bottom: 68px;
+        left: 50%;
+        transform: translateX(-50%) translateY(8px);
+        background: rgba(24, 24, 27, 0.92);
+        color: #fff;
+        font-size: 12px;
+        padding: 7px 14px;
+        border-radius: 999px;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 0.18s,
+          transform 0.18s;
+        z-index: 45;
+        white-space: nowrap;
+      }
+      .app-toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      button,
+      .icon-btn,
+      .mini-btn,
+      .login-check,
+      .search-input,
+      .field input {
+        min-height: 44px;
+        min-width: 44px;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      .topbar-right {
+        flex-shrink: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .popover {
+        max-width: calc(100% - 24px);
+        max-height: calc(100% - 60px);
+        overflow: auto;
+      }
+      .pop-meta,
+      .detail-meta,
+      .novel-article,
+      .chapter-group-label {
+        overflow-wrap: anywhere;
+      }
+      .work-cover,
+      .detail-cover {
+        display: grid;
+        place-items: center;
+        background: var(--app-accent-soft);
+        color: var(--app-accent-text);
+        font-family: serif;
+        font-weight: 600;
+        font-size: 18px;
+      }
+      .work-cover img,
+      .detail-cover img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        min-height: 0;
+        min-width: 0;
+      }
+      .novel-article {
+        transition: none;
+      }
+
+      .login-body {
+        overflow: auto;
+      }
+      .ch-left,
+      .work-card,
+      .detail-meta {
+        min-width: 0;
+      }
+      .filter-strip {
+        gap: 4px;
+        padding-inline: 10px;
+      }
+      .chip {
+        padding-inline: 8px;
+      }
+      .app-toast {
+        max-width: 96%;
+        white-space: normal;
+      }
+      @media (max-width: 370px) {
+        .filter-strip {
+          padding-inline: 5px;
+          gap: 3px;
+        }
+        .chip {
+          padding-inline: 5px;
+        }
+        .nav-step-btn {
+          padding-inline: 6px;
+        }
+        .hud-bottom-row {
+          gap: 3px;
+        }
+        .hud-progress {
+          font-size: 11px;
+        }
+        .work-card,
+        .detail-hero {
+          gap: 8px;
+        }
+        .badge {
+          padding-inline: 4px;
+          font-size: 10px;
+        }
+        .app-topbar {
+          padding-inline: 4px;
+          gap: 2px;
+        }
+        .topbar-right {
+          gap: 1px;
+        }
+        .tap-guides .tap-zone {
+          padding: 1px;
+        }
+        .zone-sub {
+          font-size: 10px;
+        }
+      }
+      .detail-scroll > * {
+        flex-shrink: 0;
+      }
+      .mode-desktop .chapter-list.manga-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .chapter-row {
+        min-width: 0;
+      }
+      .work-badges {
+        flex-wrap: wrap;
+      }
+      .detail-cover,
+      .work-cover {
+        grid-template-rows: 100%;
+        grid-template-columns: 100%;
+      }
+      /* Keep controls clear of display cutouts without narrowing the page image. */
+      .app-frame {
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      .app-topbar,
+      .reader-hud-bottom,
+      .filter-strip,
+      .reader-body,
+      .lib-scroll,
+      .detail-scroll,
+      .hud-bottom-row {
+        padding-left: max(var(--gutter, 12px), env(safe-area-inset-left));
+        padding-right: max(var(--gutter, 12px), env(safe-area-inset-right));
+      }
+      .hud-bottom-row {
+        padding-inline: 0;
+      }
+      .filter-strip {
+        --gutter: 6px;
+      }
+      .lib-scroll,
+      .detail-scroll,
+      .reader-body {
+        --gutter: 14px;
+      }
+      .mode-desktop .reader-body {
+        --gutter: 24px;
+      }
+      @media (max-width: 370px) {
+        .app-topbar {
+          --gutter: 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="appFrame" class="app-frame">
+      <!-- 1. SINGLE-USER LOGIN -->
+      <section id="screen-login" class="screen">
+        <div class="login-body">
+          <form class="login-box" id="login">
+            <div class="login-brand">
+              <div class="brand-mark">书</div>
+              <div>
+                <div class="brand-name">静阅 · 本地书库</div>
+                <div class="brand-sub">单人私密阅读 · Web 应用</div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="u-pass">访问密码</label>
+              <input
+                id="u-pass"
+                type="password"
+                required
+                autocomplete="current-password"
+                placeholder="输入书库访问密码"
+              />
+            </div>
+            <div class="login-row">
+              <label class="login-check">
+                <input type="checkbox" id="remember" /> 记住本设备（30
+                天免登录）
+              </label>
+            </div>
+            <button id="btnLogin" class="primary-btn">解锁进入书库</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- 2. LIBRARY -->
+      <section id="screen-library" class="screen">
+        <header class="app-topbar">
+          <div class="topbar-left">
+            <span class="topbar-title">书架</span>
+          </div>
+          <div class="topbar-right">
+            <button
+              class="icon-btn"
+              id="btnToggleSearch"
+              title="搜索作品"
+              aria-label="搜索"
+            >
+              <svg viewBox="0 0 24 24">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </button>
+            <button
+              class="icon-btn"
+              id="btnLibMore"
+              title="更多"
+              aria-label="更多"
+            >
+              <svg viewBox="0 0 24 24">
+                <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="libPopover" class="popover">
+          <button class="pop-item" id="btnRescan">
+            重新扫描本地目录<span>↻</span>
+          </button>
+          <button class="pop-item" id="btnToggleTheme">
+            切换深浅主题<span id="themeLabel">浅色</span>
+          </button>
+          <div class="pop-divider"></div>
+          <div class="pop-meta"></div>
+          <button class="pop-item danger" id="btnLogout">锁定并退出</button>
+        </div>
+
+        <div id="searchBarWrap" class="search-bar-wrap">
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="搜索作品名或作者…"
+          />
+        </div>
+
+        <div class="filter-strip" id="filterStrip">
+          <button class="chip active" data-filter="all">全部</button>
+          <button class="chip" data-filter="reading">在读</button>
+          <button class="chip" data-filter="both">小说+漫画</button>
+          <button class="chip" data-filter="novel">小说</button>
+          <button class="chip" data-filter="manga">漫画</button>
+        </div>
+
+        <div class="lib-scroll">
+          <div id="workList" class="work-list"></div>
+        </div>
+      </section>
+
+      <!-- 3. WORK DETAIL -->
+      <section id="screen-detail" class="screen">
+        <header class="app-topbar">
+          <div class="topbar-left">
+            <button class="icon-btn" data-back="library" aria-label="返回书架">
+              <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <span class="topbar-title" id="detailTopTitle"></span>
+          </div>
+          <div class="topbar-right">
+            <button
+              class="icon-btn"
+              id="btnDetailMore"
+              title="作品信息"
+              aria-label="更多"
+            >
+              <svg viewBox="0 0 24 24">
+                <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="detailPopover" class="popover">
+          <div class="pop-meta" id="detailFolderPath"></div>
+          <div class="pop-meta" id="detailSummary"></div>
+          <div class="pop-divider"></div>
+          <button class="pop-item" id="btnSortChapters">
+            切换正序 / 倒序<span id="sortLabel">正序</span>
+          </button>
+        </div>
+
+        <div class="detail-scroll">
+          <div class="detail-hero">
+            <div class="detail-cover" id="detailCover"></div>
+            <div class="detail-meta">
+              <div class="detail-name" id="detailName"></div>
+              <div class="detail-author" id="detailAuthor"></div>
+              <div class="work-badges" id="detailBadges"></div>
+            </div>
+            <button class="detail-resume-btn" id="detailResumeBtn">续读</button>
+          </div>
+
+          <div class="seg-control">
+            <button class="seg-btn active" id="segNovel" data-tab="novel">
+              小说
+            </button>
+            <button class="seg-btn" id="segManga" data-tab="manga">漫画</button>
+          </div>
+
+          <div class="chapter-group-label" id="chapterGroupLabel">
+            小说目录 · TXT
+          </div>
+          <div class="chapter-list" id="chapterList"></div>
+        </div>
+      </section>
+
+      <!-- 4. NOVEL READER (TXT + IN-READER TOC) -->
+      <section id="screen-novel" class="screen">
+        <header class="app-topbar reader-hud-top">
+          <div class="topbar-left">
+            <button class="icon-btn" data-back="detail" aria-label="返回作品">
+              <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <span class="topbar-title" id="novelHeaderTitle"></span>
+          </div>
+          <div class="topbar-right">
+            <button class="cross-switch-pill" id="btnNovelToManga">
+              看本作漫画
+            </button>
+            <button
+              class="icon-btn"
+              id="btnNovelToc"
+              title="章节目录"
+              aria-label="目录"
+            >
+              <svg viewBox="0 0 24 24">
+                <path d="M4 6h16M4 12h16M4 18h10" />
+              </svg>
+            </button>
+            <button
+              class="icon-btn"
+              id="btnNovelSettings"
+              title="排版设置"
+              aria-label="排版设置"
+            >
+              <svg viewBox="0 0 24 24">
+                <path d="M4 20 9 6l5 14" />
+                <path d="M6 15h6" />
+                <path d="M16 12h4" />
+                <path d="M18 10v4" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="novelSettingsPop" class="popover settings-pop">
+          <div class="set-row">
+            <span>字号</span>
+            <div class="set-controls">
+              <button class="mini-btn" id="fontMinus">A-</button>
+              <button class="mini-btn" id="fontPlus">A+</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span>背景</span>
+            <div class="set-controls">
+              <button class="mini-btn active" data-rtheme="light">纸白</button>
+              <button class="mini-btn" data-rtheme="sepia">暖黄</button>
+              <button class="mini-btn" data-rtheme="dark">暗夜</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span>行距</span>
+            <div class="set-controls">
+              <button class="mini-btn" data-lh="1.65">紧</button>
+              <button class="mini-btn active" data-lh="1.9">适中</button>
+              <button class="mini-btn" data-lh="2.2">宽</button>
+            </div>
+          </div>
+          <div class="pop-meta"></div>
+        </div>
+
+        <main class="reader-body" id="novelBody">
+          <article
+            class="novel-article"
+            id="novelArticle"
+            style="font-size: 16px; line-height: 1.9"
+          >
+            <h1 class="novel-ch-title" id="novelChTitle"></h1>
+            <div id="novelText"></div>
+            <div class="reader-hint">
+              点击正文区域可隐藏 / 显示操作栏 · 点右上角可呼出目录
+            </div>
+          </article>
+        </main>
+
+        <footer class="reader-hud-bottom">
+          <div class="hud-bottom-row">
+            <button class="nav-step-btn" id="btnPrevNovel">上一章</button>
+            <span class="hud-progress" id="novelProgress"></span>
+            <button class="nav-step-btn" id="btnNextNovel">下一章</button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- 5. MANGA READER (VERTICAL / LTR: LEFT TO RIGHT) -->
+      <section id="screen-manga" class="screen">
+        <header class="app-topbar reader-hud-top">
+          <div class="topbar-left">
+            <button class="icon-btn" data-back="detail" aria-label="返回作品">
+              <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <span class="topbar-title" id="mangaHeaderTitle"></span>
+          </div>
+          <div class="topbar-right">
+            <button class="cross-switch-pill" id="btnMangaToNovel">
+              看本作小说
+            </button>
+            <button
+              class="icon-btn"
+              id="btnMangaToc"
+              title="选话目录"
+              aria-label="目录"
+            >
+              <svg viewBox="0 0 24 24">
+                <path d="M4 6h16M4 12h16M4 18h10" />
+              </svg>
+            </button>
+            <button
+              class="icon-btn"
+              id="btnMangaSettings"
+              title="阅读设置"
+              aria-label="设置"
+            >
+              <svg viewBox="0 0 24 24">
+                <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="mangaSettingsPop" class="popover settings-pop">
+          <div class="set-row">
+            <span>阅读</span>
+            <div class="set-controls">
+              <button class="mini-btn" data-fit="width">适应宽度</button>
+              <button class="mini-btn" data-fit="screen">适应屏幕</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span>底色</span>
+            <div class="set-controls">
+              <button class="mini-btn active" data-mbg="dark">纯黑</button>
+              <button class="mini-btn" data-mbg="gray">深灰</button>
+              <button class="mini-btn" data-mbg="paper">纸色</button>
+            </div>
+          </div>
+          <button class="pop-item" id="btnToggleGuides">
+            显示 / 隐藏翻页热区提示<span id="guideLabel">开</span>
+          </button>
+          <div class="pop-divider"></div>
+          <div class="pop-meta" id="mangaFileSource">
+            向下连续阅读 · 右侧或 → 下一页
+          </div>
+        </div>
+
+        <main class="manga-stage" id="mangaStage">
+          <!-- LTR 3-zone tap overlay -->
+          <div class="tap-zones tap-guides" id="tapZones">
+            <button
+              class="tap-zone"
+              id="zonePrev"
+              aria-label="上一页（点击左侧）"
+            >
+              <span class="zone-label"
+                >← 上一页<br /><span class="zone-sub">点左侧 / 键 ←</span></span
+              >
+            </button>
+            <button
+              class="tap-zone"
+              id="zoneMenu"
+              aria-label="显示或隐藏菜单（点击中间）"
+            >
+              <span class="zone-label"
+                >菜单<br /><span class="zone-sub">点中间隐藏/显示</span></span
+              >
+            </button>
+            <button
+              class="tap-zone"
+              id="zoneNext"
+              aria-label="下一页（点击右侧）"
+            >
+              <span class="zone-label"
+                >下一页 →<br /><span class="zone-sub">点右侧 / 键 →</span></span
+              >
+            </button>
+          </div>
+          <div class="manga-page-frame" id="mangaPageFrame"></div>
+        </main>
+
+        <!-- LTR Bottom HUD: Left = Prev page, Right = Next page -->
+        <footer class="reader-hud-bottom">
+          <div class="ltr-track" title="从左往右阅读进度">
+            <div class="ltr-fill" id="mangaLtrFill"></div>
+          </div>
+          <div class="hud-bottom-row">
+            <button class="nav-step-btn" id="btnMangaPrev">← 上一页</button>
+            <span class="hud-progress" id="mangaProgress"></span>
+            <button class="nav-step-btn" id="btnMangaNext">下一页 →</button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Shared Slide-over TOC Drawer -->
+      <div class="drawer-backdrop" id="drawerBackdrop">
+        <div class="toc-drawer" id="tocDrawer">
+          <div class="drawer-head">
+            <span id="drawerTitle">目录</span>
+            <button class="icon-btn" id="btnCloseDrawer" aria-label="关闭目录">
+              <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            </button>
+          </div>
+          <div class="drawer-list" id="drawerList"></div>
+        </div>
+      </div>
+
+      <div id="appToast" role="status" class="app-toast"></div>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>

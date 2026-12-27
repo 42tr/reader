@@ -1,0 +1,989 @@
+"use strict";
+const $ = (id) => document.getElementById(id),
+  all = (s) => document.querySelectorAll(s);
+const click = (id, f) => ($(id).onclick = f),
+  label = (id, v) => ($(id).textContent = v);
+const frame = $("appFrame"),
+  body = $("novelBody"),
+  prefs = localStorage;
+let works = [],
+  root = "",
+  work,
+  screen,
+  tab,
+  filter = "all",
+  desc = false,
+  index = 0,
+  page = 0;
+let serial = 0,
+  ready = false,
+  saveTimer,
+  scope,
+  expiryTimer,
+  deadline,
+  clock = 0,
+  lastTop = 0,
+  dirty,
+  toastTimer;
+const inflight = new Set();
+let pendingResume;
+const reader = () => screen === "novel" || screen === "manga";
+const desktop = () => frame.classList.toggle("mode-desktop", innerWidth >= 720);
+desktop();
+addEventListener("resize", desktop);
+function toast(t) {
+  label("appToast", t);
+  $("appToast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("appToast").classList.remove("show"), 2000);
+}
+function closePanels() {
+  all(".popover,.drawer-backdrop").forEach((e) => e.classList.remove("open"));
+}
+function theme() {
+  const t =
+    screen === "novel" ? prefs.rtheme || "light" : prefs.theme || "light";
+  for (const c of ["dark", "sepia"])
+    frame.classList.toggle("theme-" + c, t === c);
+  label("themeLabel", prefs.theme === "dark" ? "深色" : "浅色");
+}
+function show(s) {
+  stopStream();
+  clearTimeout(pollTimer);
+  pendingResume = null;
+  serial++;
+  ready = false;
+  closePanels();
+  if (screen !== s) frame.classList.remove("hud-hidden");
+  screen = s;
+  if (s === "library") schedulePoll();
+  theme();
+  all(".screen").forEach((e) =>
+    e.classList.toggle("active", e.id === "screen-" + s),
+  );
+  if (scope) sessionStorage.view = JSON.stringify([s, work?.id, tab, scope]);
+}
+async function api(path, data, method = data ? "POST" : "GET", signal) {
+  const r = await fetch("/api/" + path, {
+    signal,
+    method,
+    headers: data ? { "Content-Type": "application/json" } : {},
+    body: JSON.stringify(data),
+    keepalive: method === "PUT",
+  });
+  if (r.status === 401 && path !== "login") {
+    if (scope) lock();
+    else {
+      sessionStorage.removeItem("view");
+      show("login");
+    }
+    throw Error("请解锁书库");
+  }
+  if (r.status === 400)
+    throw Object.assign(Error("索引已更新，请重新扫描"), { status: 400 });
+  if (!r.ok)
+    throw Error(
+      path === "login" && r.status === 401
+        ? "密码错误"
+        : "操作失败，请重试或重新扫描",
+    );
+  if (r.status !== 204)
+    return r.headers.get("content-type").includes("json") ? r.json() : r.text();
+}
+addEventListener("unhandledrejection", (e) => {
+  e.preventDefault();
+  toast(e.reason.message);
+});
+$("login").onsubmit = async (e) => {
+  e.preventDefault();
+  $("btnLogin").disabled = true;
+  try {
+    await api("login", {
+      password: $("u-pass").value,
+      remember: $("remember").checked,
+    });
+    await load(false);
+  } finally {
+    $("btnLogin").disabled = false;
+    $("u-pass").value = "";
+  }
+};
+const lockChannel = new BroadcastChannel("jingyue-lock");
+function pendingKeys() {
+  return Object.keys(prefs).filter((k) =>
+    k.startsWith("jy.pending." + scope + "."),
+  );
+}
+function lock() {
+  stopStream();
+  clearTimeout(pollTimer);
+  pendingResume = null;
+  frame.style.visibility = "hidden";
+  ready = false;
+  serial++;
+  clearTimeout(saveTimer);
+  clearTimeout(expiryTimer);
+  pendingKeys().forEach((k) => prefs.removeItem(k));
+  scope = null;
+  sessionStorage.removeItem("view");
+  location.replace("/");
+}
+lockChannel.onmessage = () => lock();
+click("btnLogout", async () => {
+  pendingResume = null;
+  await Promise.all(inflight);
+  await api("logout", {});
+  lockChannel.postMessage("lock");
+  lock();
+});
+async function verify() {
+  const me = await api("me");
+  if (scope && me.scope !== scope) {
+    lock();
+    throw Error("会话已更换");
+  }
+  scope = me.scope;
+  if (document.hidden) frame.style.visibility = "hidden";
+  clock = Math.max(clock, me.seq);
+  deadline = Date.now() + (me.expiry - me.now) * 1000;
+  clearTimeout(expiryTimer);
+  function expire() {
+    const left = deadline - Date.now();
+    if (left <= 0) lock();
+    else expiryTimer = setTimeout(expire, Math.min(left, 2147483647));
+  }
+  expire();
+}
+async function load(restore) {
+  await verify();
+  // Only unacknowledged writes for this server session and library can be replayed.
+  await Promise.all(pendingKeys().map((k) => send(k)));
+  const data = await api("works");
+  version = data.version;
+  works = data.works;
+  root = data.root;
+  document.querySelector("#libPopover .pop-meta").textContent =
+    "书库根目录 " + root;
+  if (restore && sessionStorage.view) {
+    const [s, id, t, owner] = JSON.parse(sessionStorage.view);
+    work = owner === scope && works.find((w) => w.id === id);
+    if (work) {
+      if (["novel", "manga"].includes(s) && work[s].length)
+        return read(s, undefined, undefined, true);
+      if (s === "detail") return detail(t);
+    }
+  }
+  shelf();
+}
+let version,
+  pollTimer,
+  polling = false;
+function visibleShelf() {
+  return scope && !document.hidden && screen === "library";
+}
+function schedulePoll(delay = 5000) {
+  clearTimeout(pollTimer);
+  if (visibleShelf()) pollTimer = setTimeout(syncShelf, delay);
+}
+async function syncShelf() {
+  if (!visibleShelf() || polling || pendingResume) {
+    schedulePoll();
+    return;
+  }
+  polling = true;
+  const ticket = serial;
+  const relevant = () => visibleShelf() && ticket === serial && !pendingResume;
+  try {
+    if ((await api("version")) === version || !relevant()) return;
+    await Promise.all(inflight);
+    if (!relevant()) return;
+    const data = await api("works");
+    if (!relevant()) return;
+    const scroller = document.querySelector(".lib-scroll"),
+      offset = scroller.scrollTop;
+    works = data.works;
+    version = data.version;
+    render();
+    scroller.scrollTop = offset;
+  } catch {
+    /* A transient network failure keeps the last good shelf. */
+  } finally {
+    polling = false;
+    schedulePoll();
+  }
+}
+function shelf() {
+  show("library");
+  schedulePoll(0);
+  render();
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const base = (w) => "/api/works/" + w.id;
+function cover(node, w) {
+  node.textContent = w.title.slice(0, 2);
+  if (w.cover) {
+    const img = new Image();
+    img.loading = "lazy";
+    img.alt = w.title;
+    img.src = base(w) + "/cover";
+    img.onerror = () => (node.textContent = w.title.slice(0, 2));
+    node.replaceChildren(img);
+  }
+}
+function badges(node, w) {
+  node.replaceChildren();
+  if (w.novel.length)
+    node.append(el("span", "badge novel", "TXT " + w.novel.length + "章"));
+  if (w.manga.length)
+    node.append(el("span", "badge manga", "漫画 " + w.manga.length + "话"));
+}
+function render() {
+  pendingResume = null;
+  const q = $("searchInput").value.trim().toLowerCase();
+  document.querySelector("[data-filter=all]").textContent =
+    "全部 (" + works.length + ")";
+  const list = $("workList");
+  list.replaceChildren();
+  for (const w of works) {
+    if (![w.title, w.author].some((s) => s.toLowerCase().includes(q))) continue;
+    if (
+      (filter === "reading" && !w.last) ||
+      (filter === "both" && !(w.novel.length && w.manga.length)) ||
+      (["manga", "novel"].includes(filter) && !w[filter].length)
+    )
+      continue;
+    const card = el("div", "work-card"),
+      c = el("div", "work-cover"),
+      info = el("div", "work-info"),
+      line = el("div", "work-title-row"),
+      b = el("div", "work-badges"),
+      btn = el("button", "quick-resume", "续读");
+    cover(c, w);
+    badges(b, w);
+    if (w.visited.length < w.novel.length + w.manga.length)
+      line.append(el("span", "unread-dot"));
+    line.append(el("span", "work-title", w.title));
+    const p = w.positions?.[w.last];
+    const last = p
+      ? w[w.last][p.index].title +
+        " · " +
+        (w.last === "novel"
+          ? Math.round(p.ratio * 100) + "%"
+          : "第 " + (p.page + 1) + " 页")
+      : "尚未阅读";
+    info.append(line, b, el("div", "work-progress", last));
+    card.append(c, info, btn);
+    card.tabIndex = 0;
+    card.setAttribute("role", "link");
+    card.onclick = () => {
+      work = w;
+      detail(w.last);
+    };
+    card.onkeydown = (e) => {
+      if (e.target === card && e.key === "Enter") card.click();
+    };
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      resume(w);
+    };
+    list.append(card);
+  }
+  if (!list.childElementCount)
+    list.append(
+      el(
+        "p",
+        "pop-meta",
+        works.length ? "没有找到匹配的作品" : "书库为空，添加作品后请重新扫描",
+      ),
+    );
+}
+for (const b of all("[data-filter]"))
+  b.onclick = () => {
+    filter = b.dataset.filter;
+    all("[data-filter]").forEach((x) => x.classList.toggle("active", x === b));
+    render();
+  };
+click("btnToggleSearch", () => {
+  if ($("searchBarWrap").classList.toggle("open")) $("searchInput").focus();
+  else {
+    $("searchInput").value = "";
+    render();
+  }
+});
+$("searchInput").oninput = render;
+click("btnRescan", async () => {
+  pendingResume = null;
+  closePanels();
+  await Promise.all(inflight);
+  const ticket = serial;
+  const n = await api("rescan", {});
+  if (ticket !== serial) return;
+  await syncShelf();
+  toast("扫描完成，共 " + n + " 部作品");
+});
+click("btnToggleTheme", () => {
+  prefs.theme = prefs.theme === "dark" ? "light" : "dark";
+  theme();
+});
+function detail(mode) {
+  const w = work;
+  tab = w[mode]?.length ? mode : w.novel.length ? "novel" : "manga";
+  show("detail");
+  label("detailTopTitle", w.title);
+  label("detailName", w.title);
+  label("detailSummary", w.summary);
+  $("detailSummary").hidden = !w.summary;
+  label("detailAuthor", [w.author, ...w.tags].filter(Boolean).join(" · "));
+  label("detailFolderPath", "目录 " + root + "/" + w.folder);
+  cover($("detailCover"), w);
+  badges($("detailBadges"), w);
+  for (const b of all("[data-tab]")) {
+    const m = b.dataset.tab,
+      n = w[m].length;
+    b.textContent = (m === "novel" ? "小说" : "漫画") + " (" + n + ")";
+    b.disabled = !n;
+    b.classList.toggle("active", m === tab);
+    b.onclick = () => detail(m);
+  }
+  label(
+    "chapterGroupLabel",
+    tab === "novel" ? "小说目录 · TXT" : "漫画目录 · 从左往右",
+  );
+  $("chapterList").classList.toggle("manga-grid", tab === "manga");
+  rows("chapterList");
+}
+function rows(id) {
+  const list = $(id);
+  list.replaceChildren();
+  const visited = new Set(work.visited);
+  const nodes = work[tab].map((it, i) => {
+    const current = work.positions?.[tab]?.index === i;
+    const state = current ? "current" : visited.has(it.key) ? "read" : "unread";
+    const row = el("button", "chapter-row " + state),
+      left = el("span", "ch-left");
+    if (state === "unread") left.append(el("span", "unread-dot"));
+    left.append(el("span", "ch-name", it.title));
+    row.append(
+      left,
+      el(
+        "span",
+        "ch-meta",
+        current
+          ? "在读"
+          : state === "read"
+            ? "已读"
+            : tab === "novel"
+              ? "未读"
+              : it.files.length + " 页",
+      ),
+    );
+    row.onclick = () => read(tab, i);
+    return row;
+  });
+  list.append(...(desc ? nodes.reverse() : nodes));
+}
+click("btnSortChapters", () => {
+  desc = !desc;
+  label("sortLabel", desc ? "倒序" : "正序");
+  rows("chapterList");
+  closePanels();
+});
+// A shelf card or detail page can predate another device's latest write.
+async function resume(source, target) {
+  if (
+    !scope ||
+    (pendingResume?.id === source.id && pendingResume.target === target)
+  )
+    return;
+  flush();
+  const request = { id: source.id, target };
+  pendingResume = request;
+  const current = () => pendingResume === request && scope;
+  try {
+    // Reserve the time of the click, not the time a delayed response arrives.
+    const action = nextSequence();
+    await Promise.all(inflight);
+    if (!current()) return;
+    const outstanding = () =>
+      pendingKeys().filter(
+        (k) => JSON.parse(prefs.getItem(k))?.id === source.id,
+      );
+    await Promise.all(outstanding().map(send));
+    if (!current()) return;
+    if (outstanding().length) throw Error();
+    const latest = await api("works/" + source.id);
+    if (!current()) return;
+    const mode =
+      target || latest.last || (latest.novel.length ? "novel" : "manga");
+    if (latest.id !== source.id || !latest[mode]?.length) throw Error();
+    works = works.map((w) => (w.id === latest.id ? latest : w));
+    work = latest;
+    // Opening an existing position is read-only. Only first visits and
+    // explicit changes of mode need to record a new last mode.
+    await read(mode, undefined, undefined, latest.last === mode, action);
+  } catch {
+    if (current()) toast("无法同步最新进度，请稍后重试");
+  } finally {
+    if (current()) pendingResume = null;
+  }
+}
+click("detailResumeBtn", () => resume(work));
+all("[data-back]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      flush();
+      if (b.dataset.back === "library") shelf();
+      else detail(tab);
+    }),
+);
+function send(k) {
+  const raw = prefs.getItem(k);
+  if (!raw) return;
+  const task = api("progress", JSON.parse(raw), "PUT")
+    .then(() => prefs.removeItem(k))
+    .catch((e) => {
+      if (e.status === 400) prefs.removeItem(k);
+      toast("进度保存失败");
+    })
+    .finally(() => inflight.delete(task));
+  inflight.add(task);
+  return task;
+}
+// Allocate at the reader action, before any asynchronous chapter fetch.
+function nextSequence() {
+  const seq = Math.max(
+    clock + 1,
+    Number(prefs["jy.clock"] || 0) + 1,
+    Math.floor((performance.timeOrigin + performance.now()) * 1000),
+  );
+  prefs["jy.clock"] = clock = seq;
+  return seq;
+}
+function save(defer = false, seq = nextSequence(), savedRatio) {
+  pendingResume = null;
+  clearTimeout(saveTimer);
+  if (!ready || !reader() || !scope) return;
+  const it = work[screen][index],
+    r = screen === "novel" ? (savedRatio ?? ratio()) : 0;
+  const data = {
+    id: work.id,
+    mode: screen,
+    index,
+    page,
+    ratio: r,
+    key: it.key,
+    page_key: it.pages?.[page] ?? it.key,
+    seq,
+    scope,
+  };
+  work.last = screen;
+  (work.positions ??= {})[screen] = { index, page, ratio: r };
+  if (!work.visited.includes(it.key)) work.visited.push(it.key);
+  const k = "jy.pending." + scope + "." + seq;
+  prefs.setItem(k, JSON.stringify(data));
+  if (dirty) prefs.removeItem(dirty);
+  dirty = k;
+  if (defer) saveTimer = setTimeout(commit, 180);
+  else commit();
+}
+function commit() {
+  clearTimeout(saveTimer);
+  if (dirty) {
+    send(dirty);
+    dirty = null;
+  }
+}
+function flush() {
+  changed();
+  commit();
+}
+body.onscroll = changed;
+function conceal() {
+  clearTimeout(pollTimer);
+  pendingResume = null;
+  if (!scope) return;
+  frame.style.visibility = "hidden";
+  flush();
+}
+async function wake() {
+  if (!scope || document.hidden) return;
+  if (Date.now() >= deadline) {
+    lock();
+    return;
+  }
+  try {
+    await verify();
+    if (scope && !document.hidden) {
+      frame.style.visibility = "";
+      schedulePoll(0);
+    }
+  } catch {
+    if (scope) lock();
+  }
+}
+addEventListener("pagehide", conceal);
+document.addEventListener("visibilitychange", () =>
+  document.hidden ? conceal() : wake(),
+);
+addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
+addEventListener("focus", () => {
+  if (scope && Date.now() >= deadline) lock();
+});
+function settings() {
+  $("novelArticle").style.fontSize = (prefs.size || 16) + "px";
+  $("novelArticle").style.lineHeight = prefs.lh || "1.9";
+  $("mangaStage").className =
+    "manga-stage bg-" +
+    (prefs.mbg || "dark") +
+    (prefs.fit === "screen" ? " fit-screen" : "");
+  label(
+    "mangaFileSource",
+    (prefs.fit === "screen" ? "单页" : "向下连续阅读") + " · 右侧或 → 下一页",
+  );
+  for (const [k, v] of Object.entries({
+    rtheme: "light",
+    lh: "1.9",
+    mbg: "dark",
+    fit: "width",
+  }))
+    all("[data-" + k + "]").forEach((b) =>
+      b.classList.toggle("active", b.dataset[k] === (prefs[k] || v)),
+    );
+  theme();
+}
+function layout(f) {
+  const r = ratio();
+  f();
+  settings();
+  if (stream) {
+    windowAround(stream);
+    align(stream, r);
+    pump(stream);
+  }
+}
+for (const b of all("[data-rtheme],[data-lh],[data-mbg],[data-fit]"))
+  b.onclick = () => layout(() => Object.assign(prefs, b.dataset));
+click("fontPlus", () =>
+  layout(() => (prefs.size = Math.min(30, Number(prefs.size || 16) + 1))),
+);
+click("fontMinus", () =>
+  layout(() => (prefs.size = Math.max(13, Number(prefs.size || 16) - 1))),
+);
+// Keep only the active item, its predecessor and a bounded forward window.
+// The previous placeholder makes an upward gesture possible even after a direct jump.
+const stage = $("mangaStage");
+let stream;
+function stopStream() {
+  if (!stream) return;
+  stream.observer.disconnect();
+  for (const node of [...stream.list.children]) discard(node);
+  stream.list.replaceChildren();
+  stream = null;
+}
+function discard(node) {
+  node.controller?.abort();
+  const img = node.querySelector("img");
+  if (img) {
+    img.onload = img.onerror = null;
+    img.removeAttribute("src");
+  }
+  node.remove();
+}
+function neighbor(i, j, d) {
+  if (screen === "novel") return work.novel[i + d] ? [i + d, 0] : null;
+  j += d;
+  if (j < 0) {
+    if (!i) return null;
+    j = work.manga[--i].files.length - 1;
+  } else if (j >= work.manga[i].files.length) {
+    if (!work.manga[++i]) return null;
+    j = 0;
+  }
+  return [i, j];
+}
+function adjacent(d) {
+  return neighbor(index, page, d);
+}
+function header() {
+  const it = work[screen][index];
+  const title = innerWidth < 480 ? it.title : work.title + " · " + it.title;
+  if (screen === "novel") {
+    label("novelHeaderTitle", title);
+    document.querySelector("#novelSettingsPop .pop-meta").textContent =
+      "来源 " + it.files[0];
+    label("novelProgress", index + 1 + " / " + work.novel.length + " 章");
+    $("btnPrevNovel").disabled = !index;
+    $("btnNextNovel").disabled = index === work.novel.length - 1;
+  } else {
+    label("mangaHeaderTitle", title);
+    label(
+      "mangaProgress",
+      "第 " + (page + 1) + " / " + it.files.length + " 页 · 从左往右",
+    );
+    $("mangaLtrFill").style.width = ((page + 1) / it.files.length) * 100 + "%";
+    $("btnMangaNext").disabled = !adjacent(1);
+    $("btnMangaPrev").disabled = !adjacent(-1);
+  }
+}
+function span(s) {
+  const h = s.active.offsetHeight;
+  return Math.max(1, adjacent(1) && !s.single ? h : h - s.box.clientHeight);
+}
+function ratio() {
+  if (!stream) return 0;
+  return Math.max(
+    0,
+    Math.min(
+      1,
+      (stream.box.scrollTop - stream.active.offsetTop) / span(stream),
+    ),
+  );
+}
+function align(s, r = 0) {
+  if (s !== stream) return;
+  s.box.scrollTop = s.active.offsetTop + r * span(s);
+  lastTop = s.box.scrollTop;
+  s.fraction = r;
+}
+function mark(s, node) {
+  s.active?.classList.remove("reading");
+  s.active = node;
+  node.classList.add("reading");
+  [index, page] = node.coord;
+  if (screen === "novel") {
+    $("novelChTitle")?.removeAttribute("id");
+    $("novelText")?.removeAttribute("id");
+    const h = node.querySelector("h1"),
+      text = node.querySelector(".chapter-text");
+    if (h) h.id = "novelChTitle";
+    if (text) text.id = "novelText";
+  }
+  header();
+}
+function leaf(c) {
+  const n = el("section", "leaf waiting", "加载中…");
+  n.coord = c;
+  return n;
+}
+function windowAround(s) {
+  const prev = adjacent(-1),
+    next = adjacent(1);
+  const after = next && next[0] === index ? neighbor(...next, 1) : null;
+  const ahead = [next, after].filter(Boolean);
+  const wanted = [prev, [index, page], ...ahead].filter(Boolean);
+  for (const n of [...s.list.children]) {
+    if (!wanted.some((c) => String(c) === String(n.coord))) discard(n);
+  }
+  for (const [i, c] of wanted.entries()) {
+    const at = s.list.children[i];
+    if (String(at?.coord) !== String(c))
+      s.list.insertBefore(leaf(c), at || null);
+  }
+  s.single = screen === "manga" && prefs.fit === "screen";
+  for (const n of s.list.children) n.hidden = s.single && n !== s.active;
+}
+async function fill(s, node) {
+  if (!node || node.loaded || node.failed || s !== stream) return;
+  if (node.loading) return node.loading;
+  const [i, j] = node.coord,
+    it = work[screen][i];
+  const valid = () => s === stream && node.isConnected;
+  // Scroll events may still be queued when the response arrives. Resolve
+  // the visible leaf before changing placeholder geometry or saving progress.
+  const reconcile = () => {
+    if (!valid()) return false;
+    changed();
+    return valid();
+  };
+  node.loading = (async () => {
+    try {
+      if (screen === "novel") {
+        node.controller = new AbortController();
+        const text = await api(
+          "works/" + work.id + "/novel/" + i + "?key=" + it.key,
+          undefined,
+          "GET",
+          node.controller.signal,
+        );
+        if (!reconcile()) return;
+        const lines = text
+          .split("\n")
+          .map((x) => x.trim())
+          .filter(Boolean);
+        if (lines[0] === it.title) lines.shift();
+        const content = el("div", "chapter-text");
+        for (const line of lines) content.append(el("p", "", line));
+        node.replaceChildren(el("h1", "novel-ch-title", it.title), content);
+      } else {
+        const img = new Image();
+        img.alt = it.title + " 第 " + (j + 1) + " 页";
+        const loaded = new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+        });
+        img.src =
+          base(work) +
+          "/manga/" +
+          i +
+          "/" +
+          j +
+          "?key=" +
+          it.key +
+          "&page_key=" +
+          it.pages[j];
+        node.replaceChildren(img);
+        await loaded;
+        if (!reconcile()) return;
+      }
+      node.loaded = true;
+      node.classList.remove("waiting");
+      if (node === s.active.previousElementSibling) align(s, s.fraction);
+      if (node === s.active) {
+        mark(s, node);
+        // A placeholder's height is unrelated to the chapter or image height.
+        // Preserve the user's pixel offset, except on a saved-ratio restore.
+        const r =
+          s.pendingOffset == null
+            ? s.fraction
+            : Math.min(s.pendingOffset, Math.max(0, span(s) - 2)) / span(s);
+        s.pendingOffset = null;
+        align(s, r);
+        if (!ready) {
+          ready = true;
+          if (s.action) save(false, s.action, s.fraction);
+        }
+      }
+    } catch {
+      if (!reconcile()) return;
+      node.failed = true;
+      node.className = "leaf failed" + (node === s.active ? " reading" : "");
+      const retry = el("button", "nav-step-btn", "加载失败，点此重试");
+      retry.onclick = (e) => {
+        e.stopPropagation();
+        if (!valid()) return;
+        node.failed = false;
+        node.loading = null;
+        node.classList.remove("failed");
+        node.classList.add("waiting");
+        node.textContent = "加载中…";
+        pump(s);
+      };
+      node.replaceChildren(retry);
+      api("me").catch(() => {});
+    }
+  })();
+  return node.loading;
+}
+async function pump(s) {
+  const active = s.active;
+  for (
+    let n = active;
+    n && s === stream && s.active === active;
+    n = n.nextElementSibling
+  ) {
+    if (
+      n !== active &&
+      n.previousElementSibling !== active &&
+      n.offsetTop - s.box.scrollTop > 2 * s.box.clientHeight
+    )
+      break;
+    await fill(s, n);
+    if (!n.loaded || (s.single && n !== active)) return;
+  }
+}
+function moveTo(s, node, jump) {
+  const offset = jump ? 0 : Math.max(0, s.box.scrollTop - node.offsetTop);
+  commit();
+  mark(s, node);
+  windowAround(s);
+  s.pendingOffset = node.loaded ? null : offset;
+  const r = Math.min(1, offset / span(s));
+  align(s, r);
+  s.action = nextSequence();
+  ready = !!node.loaded || (jump && screen === "manga");
+  if (ready) save(false, s.action, r);
+  pump(s);
+}
+function changed() {
+  const s = stream;
+  if (!s || s.single || s.box.scrollTop === lastTop) return;
+  lastTop = s.box.scrollTop;
+  const nodes = [...s.list.children];
+  const n = nodes.findLast((n) => n.offsetTop <= lastTop + 1) || nodes[0];
+  if (n !== s.active) {
+    moveTo(s, n, false);
+    return;
+  }
+  s.fraction = ratio();
+  if (!s.active.loaded)
+    s.pendingOffset = Math.max(0, lastTop - s.active.offsetTop);
+  if (ready && screen === "novel") save(true);
+  pump(s);
+}
+function read(mode, i, j, restoring = false, resumeAction) {
+  flush();
+  tab = mode;
+  show(mode);
+  settings();
+  const pos = work.positions?.[mode];
+  index = i ?? pos?.index ?? 0;
+  const same = pos?.index === index;
+  page = j ?? (same ? pos.page : 0);
+  $("btnMangaToNovel").hidden = !work.novel.length;
+  $("btnNovelToManga").hidden = !work.manga.length;
+  const novel = mode === "novel";
+  if (!novel) guides(!prefs.guided);
+  const s = (stream = {
+    box: novel ? body : stage,
+    list: $(novel ? "novelArticle" : "mangaPageFrame"),
+    fraction: novel && same ? pos.ratio : 0,
+    action: restoring ? null : (resumeAction ?? nextSequence()),
+  });
+  const node = leaf([index, page]);
+  s.list.replaceChildren(node);
+  mark(s, node);
+  windowAround(s);
+  align(s, s.fraction);
+  s.observer = new ResizeObserver(() => {
+    if (s === stream) {
+      align(s, s.fraction);
+      header();
+    }
+  });
+  s.observer.observe(s.box);
+  if (!novel) {
+    ready = true;
+    if (s.action) save(false, s.action);
+  }
+  pump(s);
+}
+stage.onscroll = changed;
+let touch;
+stage.addEventListener("pointerdown", (e) => {
+  touch = { y: e.clientY, moved: false };
+});
+stage.addEventListener("pointermove", (e) => {
+  if (touch && Math.abs(e.clientY - touch.y) > 8) touch.moved = true;
+});
+stage.addEventListener("pointercancel", () => {
+  if (touch) touch.moved = true;
+});
+stage.addEventListener(
+  "click",
+  (e) => {
+    if (e.detail && touch?.moved) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+    touch = null;
+  },
+  true,
+);
+function guides(on) {
+  $("tapZones").classList.toggle("tap-guides", on);
+  label("guideLabel", on ? "开" : "关");
+  if (!on) prefs.guided = "1";
+}
+function step(d) {
+  guides(false);
+  const target = adjacent(d);
+  if (target)
+    moveTo(
+      stream,
+      d > 0
+        ? stream.active.nextElementSibling
+        : stream.active.previousElementSibling,
+      true,
+    );
+  else toast(d > 0 ? "已是最后一页" : "已是第一页");
+}
+function hud() {
+  layout(() => frame.classList.toggle("hud-hidden"));
+}
+click("novelBody", hud);
+click("zoneMenu", () => {
+  guides(false);
+  hud();
+});
+click("btnToggleGuides", () => {
+  guides(!$("tapZones").classList.contains("tap-guides"));
+  closePanels();
+});
+for (const id of ["zoneNext", "btnMangaNext"]) click(id, () => step(1));
+for (const id of ["zonePrev", "btnMangaPrev"]) click(id, () => step(-1));
+function chapterStep(direction) {
+  flush();
+  const next =
+    direction > 0
+      ? stream.active.nextElementSibling
+      : stream.active.previousElementSibling;
+  if (next) moveTo(stream, next, true);
+}
+click("btnPrevNovel", () => chapterStep(-1));
+click("btnNextNovel", () => chapterStep(1));
+click("btnNovelToManga", () => resume(work, "manga"));
+click("btnMangaToNovel", () => resume(work, "novel"));
+for (const [btn, pop] of Object.entries({
+  btnDetailMore: "detailPopover",
+  btnLibMore: "libPopover",
+  btnNovelSettings: "novelSettingsPop",
+  btnMangaSettings: "mangaSettingsPop",
+})) {
+  click(btn, (e) => {
+    e.stopPropagation();
+    const open = $(pop).classList.contains("open");
+    closePanels();
+    if (!open) $(pop).classList.add("open");
+  });
+}
+document.addEventListener(
+  "click",
+  (e) => {
+    if (
+      document.querySelector(".popover.open") &&
+      !e.target.closest(".popover,.icon-btn")
+    ) {
+      closePanels();
+      e.stopPropagation();
+    }
+  },
+  true,
+);
+for (const id of ["btnNovelToc", "btnMangaToc"])
+  click(id, () => {
+    closePanels();
+    label("drawerTitle", tab === "novel" ? "章节目录" : "选话目录");
+    rows("drawerList");
+    $("drawerBackdrop").classList.add("open");
+    document
+      .querySelector("#drawerList .current")
+      ?.scrollIntoView({ block: "center" });
+  });
+click("btnCloseDrawer", closePanels);
+click("drawerBackdrop", (e) => {
+  if (e.target === $("drawerBackdrop")) closePanels();
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closePanels();
+  if (
+    screen === "manga" &&
+    !document.querySelector(".open.popover,.open.drawer-backdrop") &&
+    ["ArrowLeft", "ArrowRight"].includes(e.key)
+  ) {
+    e.preventDefault();
+    step(e.key === "ArrowRight" ? 1 : -1);
+  }
+});
+load(true).catch((e) => {
+  if (!screen) {
+    show("login");
+    toast(e.message);
+  }
+});

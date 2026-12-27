@@ -79,7 +79,7 @@ function theme() {
   label("themeLabel", prefs.theme === "dark" ? "深色" : "浅色");
 }
 function show(s) {
-  stopStream();
+  stopStream(s);
   clearTimeout(pollTimer);
   pendingResume = null;
   serial++;
@@ -538,6 +538,10 @@ function flush() {
 }
 body.onscroll = changed;
 function conceal() {
+  if (stream?.ahead) {
+    stream.run = null;
+    images?.cancelExcept(new Set([imageSource(stream.active.coord).id]));
+  }
   clearTimeout(pollTimer);
   pendingResume = null;
   if (!scope) return;
@@ -554,6 +558,7 @@ async function wake() {
     await verify();
     if (scope && !document.hidden) {
       frame.style.visibility = "";
+      if (stream?.ahead) pump(stream);
       schedulePoll(0);
     }
   } catch {
@@ -701,7 +706,13 @@ function imageCache(owner, secret) {
   const memory = new Map(),
     pending = new Map();
   const downloaded = new WeakSet();
-  const disk = openImageStore(secret).catch(() => null);
+  let persistent = false;
+  const disk = openImageStore(secret)
+    .then((store) => {
+      persistent = !!store;
+      return store;
+    })
+    .catch(() => null);
   let size = 0,
     closed = false;
   function check() {
@@ -711,7 +722,7 @@ function imageCache(owner, secret) {
     size -= memory.get(id)?.size || 0;
     memory.delete(id);
   }
-  async function load(id, url, signal) {
+  async function load(id, url, signal, ahead) {
     // A stalled database (e.g. a blocked upgrade) must not stall the reader.
     let timer;
     const cached = await Promise.race([
@@ -721,7 +732,11 @@ function imageCache(owner, secret) {
     clearTimeout(timer);
     check();
     if (cached) return cached;
-    const response = await fetch(url, { signal, cache: "no-store" });
+    const response = await fetch(url, {
+      signal,
+      cache: "no-store",
+      priority: ahead ? "low" : "high",
+    });
     if (response.status === 401 && !closed) lock();
     if (!response.ok) throw Error();
     const blob = await response.blob();
@@ -730,7 +745,18 @@ function imageCache(owner, secret) {
     return blob;
   }
   return {
-    async get(id, url) {
+    get persistent() {
+      return persistent;
+    },
+    cancelExcept(keep) {
+      for (const [id, request] of pending) {
+        if (!keep?.has(id)) {
+          pending.delete(id);
+          request.controller.abort();
+        }
+      }
+    },
+    async get(id, url, ahead = false) {
       check();
       if (memory.has(id)) {
         const blob = memory.get(id);
@@ -747,10 +773,10 @@ function imageCache(owner, secret) {
           pending.delete(oldest);
         }
         const controller = new AbortController();
-        const task = load(id, url, controller.signal)
+        const task = load(id, url, controller.signal, ahead)
           .then((blob) => {
             check();
-            if (controller.signal.aborted) throw Error();
+            controller.signal.throwIfAborted();
             if (blob.size <= 12 * 1024 * 1024) {
               memory.set(id, blob);
               size += blob.size;
@@ -768,9 +794,13 @@ function imageCache(owner, secret) {
       check();
       return blob;
     },
-    decoded(id, blob) {
-      if (!closed && downloaded.delete(blob))
-        disk.then((s) => s?.put(id, blob)).catch(() => {});
+    async persist(id, blob) {
+      if (closed || !downloaded.delete(blob)) return;
+      try {
+        await (await disk)?.put(id, blob);
+      } catch {
+        persistent = false;
+      }
     },
     failed(id) {
       drop(id);
@@ -790,8 +820,9 @@ let images;
 // The previous placeholder makes an upward gesture possible even after a direct jump.
 const stage = $("mangaStage");
 let stream;
-function stopStream() {
+function stopStream(nextScreen) {
   if (!stream) return;
+  if (stream.ahead && nextScreen !== "manga") images?.cancelExcept();
   stream.observer.disconnect();
   for (const node of [...stream.list.children]) discard(node);
   stream.list.replaceChildren();
@@ -901,6 +932,22 @@ function windowAround(s) {
       s.list.insertBefore(leaf(c), at || null);
   }
 }
+function imageSource([i, j]) {
+  const it = work.manga[i];
+  return {
+    id: [scope, it.pages[j], it.image_versions?.[j] ?? version].join("/"),
+    url:
+      base(work) +
+      "/manga/" +
+      i +
+      "/" +
+      j +
+      "?key=" +
+      it.key +
+      "&page_key=" +
+      it.pages[j],
+  };
+}
 async function fill(s, node) {
   if (!node || node.loaded || node.failed || s !== stream) return;
   if (node.loading) return node.loading;
@@ -935,30 +982,21 @@ async function fill(s, node) {
         node.replaceChildren(el("h1", "novel-ch-title", it.title), content);
       } else {
         const cache = images;
-        const id = [scope, it.pages[j], it.image_versions?.[j] ?? version].join(
-          "/",
-        );
+        const { id, url } = imageSource(node.coord);
+        if (s.ahead.get(id) === -1) throw Error();
         const img = new Image();
         img.draggable = false;
         img.alt = it.title + " 第 " + (j + 1) + " 页";
-        img.dataset.source =
-          base(work) +
-          "/manga/" +
-          i +
-          "/" +
-          j +
-          "?key=" +
-          it.key +
-          "&page_key=" +
-          it.pages[j];
-        const blob = await cache.get(id, img.dataset.source);
+        img.dataset.source = url;
+        const blob = await cache.get(id, url, node !== s.active);
         if (!valid()) return;
+        node.bytes = blob.size;
         const src = URL.createObjectURL(blob);
         try {
           img.src = src;
           node.append(img);
           await img.decode();
-          cache.decoded(id, blob);
+          cache.persist(id, blob);
         } catch (error) {
           if (valid()) cache.failed(id);
           throw error;
@@ -986,8 +1024,12 @@ async function fill(s, node) {
           if (s.action) save(false, s.action, s.fraction);
         }
       }
-    } catch {
+    } catch (error) {
       if (!reconcile()) return;
+      if (s.ahead && error.name === "AbortError") {
+        node.loading = null;
+        return;
+      }
       const placeholder = node.querySelector(".page-placeholder");
       if (placeholder) node.querySelector("img")?.remove();
       node.failed = true;
@@ -1000,18 +1042,85 @@ async function fill(s, node) {
         node.loading = null;
         node.classList.remove("failed");
         node.classList.add("waiting");
+        if (s.ahead) {
+          s.ahead.delete(imageSource(node.coord).id);
+          s.run = null;
+        }
         if (placeholder) retry.remove();
         else node.textContent = "加载中…";
         pump(s);
       };
       if (placeholder) placeholder.append(retry);
       else node.replaceChildren(retry);
-      api("me").catch(() => {});
+      if (!s.ahead) api("me").catch(() => {});
     }
   })();
   return node.loading;
 }
+// Only the small DOM window is decoded. Keep a moving ledger of byte sizes
+// (or -1 for failures) so scrolling never restarts a completed download pass.
+async function mangaPump(s) {
+  if (
+    document.hidden ||
+    frame.style.visibility === "hidden" ||
+    s.run?.active === s.active
+  )
+    return;
+  const run = (s.run = { active: s.active });
+  const current = () =>
+    s === stream &&
+    s.run === run &&
+    !document.hidden &&
+    scope &&
+    Date.now() < deadline;
+  const cache = images;
+  const plan = [];
+  let coord = s.active.coord;
+  for (let n = 0; coord && n <= 64; n++) {
+    if (coord[0] !== index && (coord[0] !== index + 1 || coord[1] >= 3)) break;
+    plan.push(imageSource(coord));
+    coord = neighbor(...coord, 1);
+  }
+  const wanted = new Set(plan.map((p) => p.id));
+  const previous = s.active.previousElementSibling;
+  if (previous) wanted.add(imageSource(previous.coord).id);
+  cache.cancelExcept(wanted);
+  for (const id of s.ahead.keys()) if (!wanted.has(id)) s.ahead.delete(id);
+  let bytes = 0,
+    node = s.active;
+  for (const [distance, { id, url }] of plan.entries()) {
+    if (!current()) return;
+    if (node) {
+      await fill(s, node);
+      if (!current()) return;
+      if (distance) bytes += node.bytes || 0;
+      if (node.bytes > 8 * 1024 * 1024) bytes = Infinity;
+      node = node.nextElementSibling;
+      continue;
+    }
+    if (
+      bytes >= 48 * 1024 * 1024 ||
+      (!cache.persistent && (distance > 8 || bytes >= 6 * 1024 * 1024))
+    )
+      break;
+    if (!s.ahead.has(id)) {
+      try {
+        const blob = await cache.get(id, url, true);
+        if (!current()) return;
+        s.ahead.set(id, blob.size);
+        await cache.persist(id, blob);
+      } catch (error) {
+        if (!current() || error.name === "AbortError") return;
+        s.ahead.set(id, -1);
+      }
+    }
+    const size = s.ahead.get(id);
+    if (size > 8 * 1024 * 1024) break;
+    bytes += Math.max(0, size);
+  }
+}
 async function pump(s) {
+  if (s.ahead) return mangaPump(s);
   const active = s.active;
   for (
     let n = active;
@@ -1070,6 +1179,7 @@ function read(mode, i, j, restoring = false, resumeAction) {
   $("btnNovelToManga").hidden = !work.manga.length;
   const novel = mode === "novel";
   const s = (stream = {
+    ahead: novel ? null : new Map(),
     box: novel ? body : stage,
     list: $(novel ? "novelArticle" : "mangaPageFrame"),
     fraction: novel && same ? pos.ratio : 0,

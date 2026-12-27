@@ -115,6 +115,7 @@ def check(browser, width, height):
         next_episode.continue_()
         page.wait_for_selector(".reading + .leaf:not(.waiting) img")
         labels([])
+        pending("1/1").continue_()
         page.reload()
         restored = pending("0/1")
         labels([1, 2, 1])
@@ -139,11 +140,7 @@ def check(browser, width, height):
         loaded("0/0")
         page.wait_for_selector(".reading + .leaf:not(.waiting) img")
         assert not page.locator("#mangaPageFrame .leaf:not(.waiting) .page-placeholder").count()
-        if width == 1280:
-            # The third leaf lies outside the two-viewport prefetch window.
-            labels([1])
-        else:
-            page.wait_for_selector("#mangaPageFrame .page-placeholder", state="detached")
+        page.wait_for_selector("#mangaPageFrame .page-placeholder", state="detached")
         assert anchor() == start
         shot("complete")
         assert not errors, errors

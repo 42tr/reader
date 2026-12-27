@@ -78,8 +78,13 @@ def run(browser, engine):
     net.clear()
     p.click("#btnNovelToManga")
     img(0, 0)
-    p.wait_for_timeout(350)
-    assert net == ["manga/0/0", "manga/0/1", "manga/0/2"], net
+    expected = [f"manga/0/{j}" for j in range(8)] + [f"manga/1/{j}" for j in range(3)]
+    for _ in range(100):
+        if len(net) >= len(expected):
+            break
+        p.wait_for_timeout(50)
+    assert net == expected, net
+    assert p.locator("#mangaPageFrame img").count() == 3
     assert state()["positions"]["manga"]["page"] == 0
     assert p.is_hidden("#screen-manga footer")
     assert p.is_hidden(".ltr-fill")
@@ -100,7 +105,8 @@ def run(browser, engine):
     for n in range(1, 8):
         scroll("#mangaStage", ".reading+.leaf")
         img(0, n)
-    assert "manga/1/0" in net and "manga/1/1" not in net, net
+    assert net == expected, net
+    p.route("**/manga/1/4*", lambda r: r.abort())
     assert state()["positions"]["manga"]["index"] == 0
     scroll("#mangaStage", ".reading+.leaf")
     img(1, 0)
@@ -171,14 +177,15 @@ def run(browser, engine):
     print(
         "PASS",
         engine,
-        "manga open 0,1,2 only, next episode prefetched, scrolling, both directions, toolbar taps, rotation and ignored legacy preferences",
+        "manga episode + three ahead, no repeat requests, scrolling, both directions, toolbar taps, rotation and ignored legacy preferences",
     )
-    p.route("**/manga/1/4*", lambda r: r.abort(), times=1)
     p.keyboard.press("ArrowRight")
     img(1, 2)
     p.keyboard.press("ArrowRight")
     img(1, 3)
     p.keyboard.press("ArrowRight")
+    p.wait_for_selector(".reading.failed button")
+    p.unroute("**/manga/1/4*")
     p.click(".reading.failed button")
     img(1, 4)
     p.click("#screen-manga [data-back]")

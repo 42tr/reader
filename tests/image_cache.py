@@ -1,6 +1,7 @@
 """Count actual HTTP responses without disabling browser caching via routing."""
 
 import sqlite3
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
@@ -13,7 +14,7 @@ from playwright.sync_api import sync_playwright
 
 
 @contextmanager
-def counter(origin):
+def counter(origin, delay=0):
     events = []
     gate = Event()
     gate.set()
@@ -36,6 +37,7 @@ def counter(origin):
             if "/manga/" in path:
                 events.append((path.split("/manga/")[1], r.status_code, len(r.content)))
                 gate.wait(5)
+                time.sleep(delay)
             self.send_response(r.status_code)
             for k, v in r.headers.items():
                 if k.lower() not in (
@@ -46,7 +48,10 @@ def counter(origin):
                     self.send_header(k, v)
             self.send_header("Content-Length", str(len(r.content)))
             self.end_headers()
-            self.wfile.write(r.content)
+            try:
+                self.wfile.write(r.content)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The reader cancelled a speculative request.
 
         do_GET = do_POST = do_PUT = forward
 
@@ -247,10 +252,11 @@ def run(browser):
         p.context.close()
 
 
-with sync_playwright() as pw:
-    for engine in (pw.webkit, pw.chromium):
-        b = engine.launch(**({} if engine == pw.webkit else {"channel": "chrome"}))
-        try:
-            run(b)
-        finally:
-            b.close()
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        for engine in (pw.webkit, pw.chromium):
+            b = engine.launch(**({} if engine == pw.webkit else {"channel": "chrome"}))
+            try:
+                run(b)
+            finally:
+                b.close()

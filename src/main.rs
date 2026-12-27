@@ -544,6 +544,16 @@ fn new_hash() -> std::result::Result<String, Box<dyn std::error::Error>> {
         .to_string())
 }
 
+fn icon(mime: &'static str, bytes: &'static [u8]) -> impl IntoResponse {
+    (
+        [
+            (CONTENT_TYPE, mime),
+            (CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        bytes,
+    )
+}
+
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
@@ -664,12 +674,24 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 )
             }),
         )
-        .with_state(a)
-        .layer(DefaultBodyLimit::max(16384))
         .layer(SetResponseHeaderLayer::overriding(
             CACHE_CONTROL,
             HeaderValue::from_static("private, no-store"),
         ))
+        .route(
+            "/favicon.ico",
+            get(|| async { icon("image/x-icon", include_bytes!("../web/favicon.ico")) }),
+        )
+        .route(
+            "/favicon.svg",
+            get(|| async { icon("image/svg+xml", include_bytes!("../web/favicon.svg")) }),
+        )
+        .route(
+            "/apple-touch-icon.png",
+            get(|| async { icon("image/png", include_bytes!("../web/apple-touch-icon.png")) }),
+        )
+        .with_state(a)
+        .layer(DefaultBodyLimit::max(16384))
         .layer(SetResponseHeaderLayer::overriding(
             X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),

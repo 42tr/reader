@@ -6,6 +6,8 @@
 
 在源码根目录使用支持 Rust 2024 和 let chains 的工具链与 C 编译器。下列命令适用于 macOS 和 Linux。
 
+如需单独复制构建源码，请保留 `Cargo.toml`、`Cargo.lock`、完整的 `src/` 和 `web/`。浏览器标签、书签和主屏幕图标随网页一起编入二进制。更换图标时同步更新 `web/index.html` 中的图标版本参数并重新构建。
+
 ```sh
 cargo build --release --locked
 mkdir -p library
@@ -110,6 +112,7 @@ SHOTS=1 .venv/bin/python tests/e2e.py
 .venv/bin/python tests/continuous.py
 .venv/bin/python tests/slow_read.py
 .venv/bin/python tests/layout.py
+.venv/bin/python tests/icons.py
 ```
 
 测试以临时合成书库、随机口令和环回随机端口启动发布版，结束后停止进程。覆盖匿名 API、缓存、错误密码、过期与退出、记住及重启、路径与链接、只读文件摘要和修改时间、编码、自然排序、重扫和进度、恶意文本、空库及单形态。Chrome 依次检查 320×568、390×844、1280×850 的交互、加载与控件尺寸。另用 WebKit 与 Chrome 分别登录，验证跨浏览器的书架与详情续读、形态切换、主动回翻、延迟响应和会话失效。自动扫描、连续阅读和尺寸脚本分别验证挂载恢复、请求顺序、触屏方向、跨章跨话和横竖屏布局。双击启动脚本回归需要 zsh。设置 SHOTS=1 可在 target 下生成截图。

@@ -874,6 +874,11 @@
         position: relative;
         display: flow-root;
       }
+      /* Give tiny chapters room for a short flick without spacing out
+         the individual panels of a continuous comic. */
+      .touch-screen :where(.novel-article .leaf, .leaf[data-single]) {
+        min-height: min(320px, 100svh);
+      }
       .leaf:last-child,
       .leaf.waiting,
       .leaf.failed {
@@ -964,6 +969,17 @@
       .field input {
         min-height: 44px;
         min-width: 44px;
+      }
+      .touch-screen {
+        touch-action: pan-x pan-y;
+      }
+      .touch-screen .manga-stage,
+      .touch-screen .reader-body {
+        touch-action: pan-y;
+      }
+      .touch-screen .search-input,
+      .touch-screen .field input {
+        font-size: 16px;
       }
       button:disabled {
         cursor: default;

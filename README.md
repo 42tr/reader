@@ -32,6 +32,8 @@ export READER_LIBRARY=demo-library READER_DATA=demo-data
 
 ## 阅读
 
+- 以触屏为主要输入方式时，网页限制双指和双击缩放，登录与搜索输入框使用 16px 字号以减少聚焦放大。小说仍可用 Aa 调节字号。桌面快捷键和触控板缩放由浏览器处理，浏览器的强制缩放设置和系统辅助放大功能可能优先于网页设置。
+- 触屏上，极短的小说章节和只有一张图的漫画话至少占 320px（小视口更矮时以其高度为限），减少轻滑后惯性直接跨章的情况。同话多张图片仍无缝衔接。正常滚动越过章节边界时目录和进度随之更新。
 - 整卡打开详情，右侧「续读」跳到最近阅读位置。轻点小说正文或漫画画面任意位置显隐工具栏。手机看漫画时，返回作品详情，选择「小说」再点「续读」可恢复同作小说进度。桌面漫画和小说阅读页保留顶栏直达切换按钮。
 - 小说默认从上往下连续阅读，当前章载入后预取下一章。可用上一章、下一章直接跳转，或调整字号、底色和行距。小说记录当前章节及章内比例。
 - 漫画按屏幕宽度等比显示，上下滑动或滚动鼠标滚轮可连续跨页、跨话。轻点画面不会翻页。桌面保留底部翻页按钮、页码和进度条，也可用键盘 ← 和 → 翻页。漫画按话和页恢复，手动翻页回到目标页顶端。
@@ -119,6 +121,8 @@ SHOTS=1 .venv/bin/python tests/e2e.py
 .venv/bin/python tests/regression.py
 .venv/bin/python tests/autoscan.py
 .venv/bin/python tests/continuous.py
+.venv/bin/python tests/zoom.py
+.venv/bin/python tests/short_scroll.py
 .venv/bin/python tests/slow_read.py
 .venv/bin/python tests/layout.py
 .venv/bin/python tests/icons.py

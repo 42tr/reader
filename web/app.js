@@ -50,6 +50,25 @@ const reader = () => screen === "novel" || screen === "manga";
 const desktop = () => frame.classList.toggle("mode-desktop", innerWidth >= 720);
 desktop();
 addEventListener("resize", desktop);
+// Use touch capability rather than viewport width. Leave desktop wheel,
+// keyboard and trackpad gestures to the browser.
+if (matchMedia("(pointer: coarse)").matches) {
+  document.documentElement.classList.add("touch-screen");
+  document.querySelector('meta[name="viewport"]').content +=
+    ", maximum-scale=1, user-scalable=no";
+  // iOS can ignore viewport limits. Cancel only a second finger, never
+  // single-finger scrolling, repeated taps, selection or trackpad gestures.
+  document.addEventListener(
+    "touchstart",
+    (event) => {
+      if (event.touches.length > 1) {
+        tap = null;
+        if (event.cancelable) event.preventDefault();
+      }
+    },
+    { capture: true, passive: false },
+  );
+}
 // Keep short phone landscapes compact without changing other screens.
 const compactManga = matchMedia(
   "(width < 720px), (max-width: 1024px) and (max-height: 500px)",
@@ -915,7 +934,8 @@ function ratio() {
 }
 function align(s, r = 0) {
   if (s !== stream) return;
-  s.box.scrollTop = s.active.offsetTop + r * span(s);
+  s.origin = s.active.offsetTop;
+  s.box.scrollTop = s.origin + r * span(s);
   lastTop = s.box.scrollTop;
   s.fraction = r;
 }
@@ -938,9 +958,10 @@ function mark(s, node) {
 function leaf(c) {
   const n = el("section", "leaf waiting");
   n.coord = c;
-  if (screen === "manga")
+  if (screen === "manga") {
+    if (work.manga[c[0]].files.length === 1) n.dataset.single = "";
     n.append(el("div", "page-placeholder", `第 ${c[1] + 1} 页`));
-  else n.textContent = "加载中…";
+  } else n.textContent = "加载中…";
   return n;
 }
 function windowAround(s) {
@@ -1233,7 +1254,14 @@ function read(mode, i, j, restoring = false, resumeAction) {
         s.active.style.removeProperty("min-height");
         align(s, s.fraction);
       } else {
-        // Keep the exact pixel offset on height-only changes (toolbar, browser UI).
+        // A preceding placeholder tracks viewport height. Preserve the
+        // offset within the image when browser chrome changes that height.
+        const top = s.active.offsetTop;
+        if (top !== s.origin) {
+          s.box.scrollTop += top - s.origin;
+          lastTop = s.box.scrollTop;
+          s.origin = top;
+        }
         s.fraction = ratio();
       }
       header();

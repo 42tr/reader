@@ -129,6 +129,8 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
     }
     throw Error("请解锁书库");
   }
+  if (path.startsWith("source") && !r.ok)
+    throw Error(r.status === 409 ? "正在同步，请稍后再试" : "请核对授权地址、分支与目录");
   if (r.status === 400)
     throw Object.assign(Error("索引已更新，请重新扫描"), { status: 400 });
   if (!r.ok)
@@ -137,7 +139,7 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
         ? "密码错误"
         : "操作失败，请重试或重新扫描",
     );
-  if (r.status !== 204)
+  if (r.status !== 204 && r.status !== 202)
     return r.headers.get("content-type").includes("json") ? r.json() : r.text();
 }
 addEventListener("unhandledrejection", (e) => {
@@ -1074,7 +1076,8 @@ function imageSource([i, j]) {
       "?key=" +
       it.key +
       "&page_key=" +
-      it.pages[j],
+      it.pages[j] +
+      (it.image_versions?.[j] ? "&v=" + it.image_versions[j] : ""),
   };
 }
 async function fill(s, node) {
@@ -1566,3 +1569,80 @@ addEventListener("DOMContentLoaded", () => load(true).catch((e) => {
     toast(e.message);
   }
 }));
+
+// Keep operator credentials out of the form and all browser storage.
+{
+  const dialog = $("sourceDialog");
+  const fields = {
+    repo: $("sourceRepo"),
+    branch: $("sourceBranch"),
+    directory: $("sourceDir"),
+    title: $("sourceTitle"),
+    minutes: $("sourceMinutes"),
+  };
+  let timer, ticket = 0;
+  function buttons(busy, enabled, allowed) {
+    $("sourceSave").disabled = busy || !allowed;
+    $("sourceSync").disabled = busy || !enabled || !allowed;
+    $("sourceDisable").disabled = busy || !enabled;
+  }
+  async function refreshSource(fill = false) {
+    clearTimeout(timer);
+    const request = ++ticket;
+    try {
+      const s = await api("source");
+      if (request !== ticket || !dialog.open) return;
+      if (fill) {
+        const cfg = s.config || {
+          repo: s.allowed || "", branch: "main", directory: ".", title: "", minutes: 30,
+        };
+        for (const key in fields) fields[key].value = cfg[key];
+      }
+      buttons(s.busy, !!s.config, s.allowed);
+      const time = (t) => new Date(t * 1000).toLocaleString();
+      label("sourceStatus", [
+        s.busy ? "正在同步，关闭窗口后仍会继续" : s.config ? "已启用" : "未启用",
+        s.active && ("当前快照 · " + s.active.title + " · " + s.revision.slice(0, 12)),
+        s.success && ("上次成功 · " + time(s.success)),
+        s.error && s.checked && ("上次检查 · " + time(s.checked)),
+      ].filter(Boolean).join("\n"));
+      label("sourceError", !s.allowed ? "请先在服务器配置只读仓库授权。" : s.error || "");
+      if (!s.busy) syncShelf();
+      timer = setTimeout(refreshSource, s.busy ? 900 : 6000);
+    } catch (e) {
+      if (request === ticket) label("sourceError", e.message);
+    }
+  }
+  async function change(path, data, method) {
+    ++ticket;
+    clearTimeout(timer);
+    buttons(true);
+    try {
+      await api(path, data, method);
+      await refreshSource(method !== "POST");
+    } catch (e) {
+      await refreshSource();
+      label("sourceError", e.message);
+    }
+  }
+  click("btnSource", () => {
+    closePanels();
+    buttons(true);
+    dialog.showModal();
+    refreshSource(true);
+  });
+  dialog.onclose = () => {
+    ++ticket;
+    clearTimeout(timer);
+  };
+  click("sourceClose", () => dialog.close());
+  click("sourceSync", () => change("source/sync", {}, "POST"));
+  click("sourceDisable", () => change("source", undefined, "DELETE"));
+  $("sourceForm").onsubmit = (event) => {
+    event.preventDefault();
+    const cfg = {};
+    for (const key in fields) cfg[key] = fields[key].value.trim();
+    cfg.minutes = Number(cfg.minutes);
+    change("source", cfg, "PUT");
+  };
+}

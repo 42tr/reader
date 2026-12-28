@@ -1,5 +1,6 @@
 mod cast;
 mod library;
+mod source;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
@@ -31,6 +32,7 @@ type Result<T> = std::result::Result<T, Code>;
 type App = Arc<Service>;
 struct Service {
     root: PathBuf,
+    source: source::Source,
     db: Mutex<Connection>,
     hash: String,
     verification: tokio::sync::Semaphore,
@@ -170,10 +172,30 @@ async fn watch(a: App, seconds: u64) {
     }
 }
 fn lookup(db: &Connection, id: &str) -> Result<Work> {
-    let s: String = db
-        .query_row("SELECT info FROM works WHERE id=?", [id], |r| r.get(0))
-        .map_err(|_| MISS)?;
-    serde_json::from_str(&s).map_err(|_| ERR)
+    use rusqlite::OptionalExtension;
+    let local = db
+        .query_row("SELECT info FROM works WHERE id=?", [id], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(|_| ERR)?
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| ERR)?;
+    let active = db
+        .query_row(
+            "SELECT book,generation FROM git_source WHERE id=?",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|_| ERR)?;
+    if let Some((s, generation)) = active {
+        let remote: Work = serde_json::from_str(&s).map_err(|_| ERR)?;
+        Ok(remote.overlay(local, generation))
+    } else {
+        local.ok_or(MISS)
+    }
 }
 fn info(db: &Connection, id: &str) -> Result<Value> {
     let w = lookup(db, id)?;
@@ -240,7 +262,7 @@ fn info(db: &Connection, id: &str) -> Result<Value> {
 async fn works(State(a): State<App>) -> Result<Json<Value>> {
     let db = a.db.lock().unwrap();
     let mut q = db
-        .prepare("SELECT id FROM works ORDER BY rowid")
+        .prepare("SELECT id FROM (SELECT id FROM works ORDER BY rowid) UNION ALL SELECT id FROM git_source WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM works)")
         .map_err(|_| ERR)?;
     let mut list = vec![];
     for id in q
@@ -381,6 +403,7 @@ async fn progress(
 // A reader may still be using an earlier directory order after a background import.
 #[derive(Deserialize)]
 struct Selection {
+    v: Option<String>,
     key: Option<String>,
     page_key: Option<String>,
 }
@@ -404,14 +427,14 @@ async fn novel(
     tokio::task::spawn_blocking(move || {
         let w = lookup(&a.db.lock().unwrap(), &id)?;
         let c = selection.item(&w.novel, i)?;
-        let s = read(&a.root, &c.files[0]).ok_or(MISS)?;
+        let s = read(&a.source.root(&a, &w, c.remote)?, &c.files[0]).ok_or(MISS)?;
         Ok(s.get(c.range[0]..c.range[1]).ok_or(MISS)?.trim().to_owned())
     })
     .await
     .map_err(|_| ERR)?
 }
-async fn picture(a: App, p: &Path, h: HeaderMap) -> Result<Response> {
-    let path = safe(&a.root, p).ok_or(MISS)?;
+async fn picture(root: PathBuf, p: &Path, h: HeaderMap) -> Result<Response> {
+    let path = safe(&root, p).ok_or(MISS)?;
     let file = tokio::fs::File::open(path).await.map_err(|_| MISS)?;
     let meta = file.metadata().await.map_err(|_| MISS)?;
     let tag = format!(
@@ -458,11 +481,22 @@ async fn manga(
         }
     }
     .ok_or(MISS)?;
-    picture(a, file, h).await
+    if let Some(v) = selection.v {
+        let index = item.files.iter().position(|p| p == file).ok_or(MISS)?;
+        if item.image_versions.get(index) != Some(&v) {
+            return Err(Code::CONFLICT);
+        }
+    }
+    picture(a.source.root(&a, &w, item.remote)?, file, h).await
 }
 async fn cover(State(a): State<App>, Param(id): Param<String>, h: HeaderMap) -> Result<Response> {
     let w = lookup(&a.db.lock().unwrap(), &id)?;
-    picture(a, &w.cover.ok_or(MISS)?, h).await
+    let file = w.cover.as_ref().ok_or(MISS)?;
+    let remote = w
+        .manga
+        .iter()
+        .any(|it| it.remote && it.files.contains(file));
+    picture(a.source.root(&a, &w, remote)?, file, h).await
 }
 #[derive(Deserialize)]
 struct Login {
@@ -637,6 +671,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
  CREATE TABLE IF NOT EXISTS visited(id TEXT,item TEXT,PRIMARY KEY(id,item));
  CREATE TABLE IF NOT EXISTS sessions(key TEXT PRIMARY KEY,expiry INTEGER,account TEXT);")?;
     let a = Arc::new(Service {
+        source: source::Source::new(&data, &db)?,
         root,
         db: Mutex::new(db),
         hash,
@@ -657,7 +692,15 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if seconds > 0 {
         tokio::spawn(watch(a.clone(), seconds));
     }
+    tokio::spawn(source::watch(a.clone()));
     let api = Router::new()
+        .route(
+            "/source",
+            get(source::status)
+                .put(source::save)
+                .delete(source::disable),
+        )
+        .route("/source/sync", post(source::sync))
         .route("/me", get(me))
         .route("/logout", post(logout))
         .route("/works", get(works))

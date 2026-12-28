@@ -1524,6 +1524,40 @@
           margin: auto;
         }
       }
+      #sourceDialog {
+        width: min(440px, 94vw);
+        max-height: 92dvh;
+        margin: auto;
+        padding: 20px;
+        background: var(--app-surface);
+        color: var(--app-text);
+        border: 0;
+        border-radius: 18px;
+        box-shadow: 0 18px 64px #0003;
+      }
+      #sourceDialog::backdrop { background: #10111866 }
+      #sourceForm { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0,1fr)) }
+      #sourceForm > :is(header, p, footer, .wide) { grid-column: 1 / -1 }
+      #sourceForm header, #sourceForm footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+      #sourceForm h2 { margin-right: auto; font-size: 20px }
+      #sourceForm p, #sourceForm label { color: var(--app-text-2); font-size: 13px }
+      #sourceForm input, #sourceForm button {
+        padding: 10px;
+        color: var(--app-text);
+        border-radius: 9px;
+        font: inherit;
+        background: var(--app-surface-2);
+        border: 1px solid var(--app-border);
+      }
+      #sourceForm input { width: 100%; margin-top: 5px; font-size: 16px }
+      #sourceForm button { cursor: pointer }
+      #sourceForm button:disabled { opacity: .48; cursor: default }
+      #sourceForm #sourceSave { background: var(--app-accent-text); color: var(--app-surface); margin-left: auto }
+      #sourceForm #sourceDisable { color: var(--app-manga) }
+      #sourceForm #sourceStatus { background: var(--app-surface-2); white-space: pre-line; overflow-wrap: anywhere; padding: 12px; border-radius: 10px }
+      #sourceForm #sourceError { color: var(--app-manga) }
+      #sourceError:empty { display: none }
+      #libPopover { max-height: calc(100dvh - 58px); overflow: auto }
     </style>
   </head>
   <body>
@@ -1594,6 +1628,7 @@
         </header>
 
         <div id="libPopover" class="popover">
+          <button class="pop-item" id="btnSource">Git 书源<span>›</span></button>
           <button class="pop-item" id="btnRescan">
             重新扫描本地目录<span>↻</span>
           </button>
@@ -1837,6 +1872,27 @@
         </div>
       </div>
 
+      <dialog id="sourceDialog" aria-labelledby="sourceHeading">
+        <form id="sourceForm" autocomplete="off">
+          <header>
+            <h2 id="sourceHeading">Git 书源</h2>
+            <button id="sourceClose" type="button">关闭</button>
+          </header>
+          <p>仅支持服务器已授权的只读仓库。作品名与本地文件夹同名时合并显示，保留本地封面和阅读进度。</p>
+          <label class="wide">仓库地址<input id="sourceRepo" type="url" required spellcheck="false" /></label>
+          <label>分支<input id="sourceBranch" required /></label>
+          <label>内容目录<input id="sourceDir" required placeholder=". 表示根目录" /></label>
+          <label>作品名<input id="sourceTitle" required /></label>
+          <label>检查周期（分钟）<input id="sourceMinutes" required type="number" min="1" max="10080" /></label>
+          <p id="sourceStatus" role="status"></p>
+          <p id="sourceError" role="alert"></p>
+          <footer>
+            <button type="button" id="sourceDisable">停用</button>
+            <button type="button" id="sourceSync">立即同步</button>
+            <button id="sourceSave">保存并同步</button>
+          </footer>
+        </form>
+      </dialog>
       <dialog id="castDialog" aria-label="人物关系图">
         <div class="cast-head">
           <button id="castClose">‹ 返回</button>

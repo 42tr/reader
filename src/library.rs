@@ -44,20 +44,22 @@ fn children(root: &Path, p: &Path, dirs: bool) -> io::Result<Vec<PathBuf>> {
             paths.push(p.join(e.file_name()))
         }
     }
-    static NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new("[0-9]+").unwrap());
-    paths.sort_by_cached_key(|p| {
-        let s = name(p).to_lowercase();
-        (
-            NUM.replace_all(&s, |c: &regex::Captures| {
-                let n = c[0].trim_start_matches('0');
-                format!("{:010}{n}", n.len())
-            })
-            .into_owned(),
-            s,
-            p.clone(),
-        )
-    });
+    paths.sort_by_cached_key(|p| natural(p));
     Ok(paths)
+}
+fn natural(p: &Path) -> (String, String, PathBuf) {
+    static NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new("[0-9]+").unwrap());
+
+    let s = name(p).to_lowercase();
+    (
+        NUM.replace_all(&s, |c: &regex::Captures| {
+            let n = c[0].trim_start_matches('0');
+            format!("{:010}{n}", n.len())
+        })
+        .into_owned(),
+        s,
+        p.to_owned(),
+    )
 }
 fn name(p: &Path) -> String {
     p.file_name().unwrap().to_string_lossy().into_owned()
@@ -81,7 +83,9 @@ pub fn read(root: &Path, p: &Path) -> Option<String> {
 pub struct Item {
     pub key: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    image_versions: Vec<String>,
+    pub image_versions: Vec<String>,
+    #[serde(skip)]
+    pub remote: bool,
     pub title: String,
     pub files: Vec<PathBuf>,
     pub range: [usize; 2],
@@ -90,6 +94,8 @@ pub struct Item {
 pub struct Work {
     pub id: String,
     pub folder: PathBuf,
+    #[serde(skip)]
+    pub generation: Option<String>,
     pub title: String,
     author: String,
     summary: String,
@@ -99,6 +105,41 @@ pub struct Work {
     pub cover: Option<PathBuf>,
 }
 impl Work {
+    pub fn overlay(mut self, local: Option<Self>, generation: String) -> Self {
+        for item in self.novel.iter_mut().chain(&mut self.manga) {
+            item.remote = true;
+        }
+        self.generation = Some(generation);
+        let Some(mut book) = local else { return self };
+        // Preserve local metadata, manual cover and any chapters absent on Git.
+        fn merge(local: &mut Vec<Item>, mut additions: Vec<Item>) {
+            if additions.is_empty() {
+                return;
+            }
+            let keys: std::collections::HashSet<_> = additions.iter().map(|it| &it.key).collect();
+            local.retain(|it| !keys.contains(&it.key));
+            local.append(&mut additions);
+            local.sort_by_cached_key(|it| {
+                natural(if it.range[1] == 0 {
+                    it.files[0].parent().unwrap()
+                } else {
+                    &it.files[0]
+                })
+            });
+        }
+        merge(&mut book.novel, self.novel);
+        merge(&mut book.manga, self.manga);
+        book.generation = self.generation;
+        if book
+            .cover
+            .as_ref()
+            .is_none_or(|p| p.parent() != Some(&book.folder))
+        {
+            book.cover = book.manga.first().map(|it| it.files[0].clone());
+        }
+        book
+    }
+
     pub fn items(&self, mode: &str) -> Option<&[Item]> {
         match mode {
             "novel" => Some(&self.novel),
@@ -131,6 +172,7 @@ fn chapters(p: PathBuf, s: &str) -> Vec<Item> {
             *n += 1;
             Item {
                 key: digest(format!("{}\0{t}\0{n}", p.display())),
+                remote: false,
                 image_versions: vec![],
                 title: t.clone(),
                 files: vec![p.clone()],
@@ -232,6 +274,7 @@ pub fn scan(root: &Path, books: &[Files]) -> io::Result<Vec<Work>> {
             .iter()
             .map(|(p, pages)| Item {
                 key: digest(p.as_os_str().as_encoded_bytes()),
+                remote: false,
                 image_versions: stamps
                     .by_ref()
                     .take(pages.len())
@@ -280,6 +323,7 @@ pub fn scan(root: &Path, books: &[Files]) -> io::Result<Vec<Work>> {
                 title
             },
             folder,
+            generation: None,
             author: field("author"),
             summary: field("summary"),
             tags,

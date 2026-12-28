@@ -14,6 +14,26 @@ struct Supplement {
 
 impl Supplement {
     fn matches(&self, work: &Work) -> bool {
+        // A pinned edition may be extended at the end. Every referenced page
+        // must still occur at exactly its original episode and page index.
+        let count = if work.generation.is_some() {
+            self.pages.len()
+        } else {
+            work.manga.len()
+        };
+        if work.generation.is_some() {
+            let hashes = work
+                .manga
+                .iter()
+                .take(count)
+                .flat_map(|m| &m.image_versions)
+                .cloned()
+                .collect::<String>();
+            if option_env!("JINGYUE_CAST_EDITION") != Some(crate::library::digest(hashes).as_str())
+            {
+                return false;
+            }
+        }
         self.title == work.title
             && work.folder.as_os_str() == self.folder.as_str()
             && !self.pages.is_empty()
@@ -21,7 +41,7 @@ impl Supplement {
                 .pages
                 .iter()
                 .copied()
-                .eq(work.manga.iter().map(|m| m.files.len()))
+                .eq(work.manga.iter().take(count).map(|m| m.files.len()))
             && self.graph["nodes"]
                 .as_array()
                 .is_some_and(|v| !v.is_empty())

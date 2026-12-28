@@ -124,6 +124,7 @@ SHOTS=1 .venv/bin/python tests/e2e.py
 .venv/bin/python tests/zoom.py
 .venv/bin/python tests/short_scroll.py
 .venv/bin/python tests/manga_scroll.py
+.venv/bin/python tests/manga_edges.py
 .venv/bin/python tests/slow_read.py
 .venv/bin/python tests/layout.py
 .venv/bin/python tests/icons.py

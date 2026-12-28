@@ -961,6 +961,7 @@ function leaf(c) {
   const n = el("section", "leaf waiting");
   n.coord = c;
   if (screen === "manga") {
+    if (!neighbor(...c, 1)) n.dataset.bookEnd = "";
     if (work.manga[c[0]].files.length === 1) n.dataset.single = "";
     n.append(el("div", "page-placeholder", `第 ${c[1] + 1} 页`));
   } else n.textContent = "加载中…";
@@ -1321,6 +1322,17 @@ function mangaChanged(s) {
   const bottom = stage.scrollHeight - stage.clientHeight;
   lastTop = Math.max(0, Math.min(stage.scrollTop, bottom));
   let n = [...s.list.children].findLast((n) => n.offsetTop <= lastTop);
+  // A short final image cannot reach the top without adding blank space.
+  const tail = s.list.lastElementChild;
+  if (
+    compactManga.matches &&
+    bottom > 0 &&
+    lastTop === bottom &&
+    n === tail.previousElementSibling &&
+    tail.loaded &&
+    tail.hasAttribute("data-book-end")
+  )
+    n = tail;
   if (!n) {
     // A fast reverse fling can land inside the accumulated padding.
     const i = s.past.findLastIndex((slot) => slot.top <= lastTop);
@@ -1436,7 +1448,15 @@ stage.addEventListener("click", (e) => {
   tap = null;
   if (!start || e.timeStamp - start.timeStamp > 500 || screen !== "manga")
     return;
-  // At the very end the larger viewport would otherwise clamp scrollTop.
+  // Let the viewport expand up the image at the bottom of the book.
+  // Adding height below the last pixel would expose an empty strip.
+  if (compactManga.matches) {
+    const atEnd = stage.scrollHeight - stage.scrollTop - stage.clientHeight < 1;
+    frame.classList.toggle("hud-hidden");
+    if (atEnd && !adjacent(1)) stage.scrollTop = stage.scrollHeight;
+    return;
+  }
+  // At the very end the larger desktop viewport would otherwise clamp scrollTop.
   const leaf = stream.active;
   const top = stage.scrollTop;
   const offset = top - leaf.offsetTop;

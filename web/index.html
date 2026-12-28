@@ -821,9 +821,14 @@
         display: flex;
         flex-direction: column;
         z-index: 36;
-        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+      }
+      .touch-screen .toc-drawer {
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        padding-right: env(safe-area-inset-right);
       }
       .drawer-head {
+        flex-shrink: 0;
         height: 48px;
         padding: 0 12px 0 14px;
         border-bottom: 1px solid var(--app-border);
@@ -834,6 +839,7 @@
         font-weight: 600;
       }
       .drawer-list {
+        overscroll-behavior: contain;
         flex: 1;
         overflow-y: auto;
       }
@@ -1100,6 +1106,24 @@
       .app-frame {
         padding-top: env(safe-area-inset-top);
         padding-bottom: env(safe-area-inset-bottom);
+      }
+      /* A compact reader has no bottom controls to protect. */
+      .app-frame:has(#screen-manga.active > footer[hidden]) {
+        padding-bottom: 0;
+      }
+      /* Keep short images together. Only the actual final page may
+         collapse below a viewport, never the tail of the virtual window. */
+      #screen-manga:has(footer[hidden]) .manga-page-frame {
+        min-height: 100%;
+        align-content: end;
+      }
+      #screen-manga:has(footer[hidden]) [data-book-end]:not(.waiting, .failed) {
+        min-height: 0;
+      }
+      /* On direct resume the preceding image is still a placeholder. */
+      #screen-manga:has(footer[hidden]) .waiting + [data-book-end].reading {
+        min-height: 100cqh;
+        align-content: end;
       }
       .app-topbar,
       .reader-hud-bottom,

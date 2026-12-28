@@ -134,10 +134,13 @@ with service() as (url, pw, w, db), sync_playwright() as play:
                 p.evaluate("mangaStage.scrollTop=mangaStage.scrollHeight")
                 p.wait_for_timeout(250)
                 top = p.evaluate("mangaStage.scrollTop")
+                # At book end the last pixel stays pinned while the viewport grows.
                 for x in (15, width - 15):
                     p.touchscreen.tap(x, height / 2)
                     p.wait_for_timeout(250)
-                    assert p.evaluate("mangaStage.scrollTop") == top
+                    assert p.evaluate("""()=>Math.abs(document.querySelector(
+                        '.reading img').getBoundingClientRect().bottom-innerHeight)<1""")
+                assert p.evaluate("mangaStage.scrollTop") == top
                 # Both browser engines share this temporary library.
                 p.tap("#btnMangaToc")
                 p.tap("#drawerList button:first-child")

@@ -864,6 +864,8 @@ let images;
 // Keep only the active item, its predecessor and a bounded forward window.
 // The previous placeholder makes an upward gesture possible even after a direct jump.
 const stage = $("mangaStage");
+// The reader restores its own page inside a replaceable scroll container.
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 let stream;
 function stopStream(nextScreen) {
   if (!stream) return;
@@ -871,6 +873,7 @@ function stopStream(nextScreen) {
   stream.observer.disconnect();
   for (const node of [...stream.list.children]) discard(node);
   stream.list.replaceChildren();
+  stream.list.style.removeProperty("padding-top");
   stream = null;
 }
 function discard(node) {
@@ -934,8 +937,7 @@ function ratio() {
 }
 function align(s, r = 0) {
   if (s !== stream) return;
-  s.origin = s.active.offsetTop;
-  s.box.scrollTop = s.origin + r * span(s);
+  s.box.scrollTop = s.active.offsetTop + r * span(s);
   lastTop = s.box.scrollTop;
   s.fraction = r;
 }
@@ -964,11 +966,54 @@ function leaf(c) {
   } else n.textContent = "加载中…";
   return n;
 }
+// Keep the scroll coordinate system fixed as images leave the DOM. Only
+// numbers and page coordinates survive eviction, never nodes or image data.
+function rememberBefore(s, target) {
+  const past = s.past;
+  if (target === s.active.previousElementSibling) {
+    past.pop();
+    return;
+  }
+  for (let n = s.active; n !== target; n = n.nextElementSibling) {
+    past.push({
+      coord: n.coord,
+      top: n.offsetTop,
+      height: n.nextElementSibling.offsetTop - n.offsetTop,
+    });
+  }
+}
+function reserve(node, height) {
+  node.style.setProperty("--reserved", height + "px");
+}
+const maxMangaLeaves = 14;
 function windowAround(s) {
   const prev = adjacent(-1),
     next = adjacent(1);
   const after = next && next[0] === index ? neighbor(...next, 1) : null;
   const ahead = [next, after].filter(Boolean);
+  // Keep already decoded short strips that still fill the viewport.
+  if (s.ahead && ahead.length) {
+    let n = s.active;
+    while (n.nextElementSibling) {
+      n = n.nextElementSibling;
+      if (ahead.some((c) => String(c) === String(n.coord))) continue;
+      if (
+        ahead.length >= maxMangaLeaves - 2 ||
+        n.coord[0] > index + 1 ||
+        String(neighbor(...ahead.at(-1), 1)) !== String(n.coord) ||
+        n.offsetTop >= s.box.scrollTop + s.box.clientHeight
+      )
+        break;
+      ahead.push(n.coord);
+    }
+  }
+  // Commit the increased padding first. WebKit can otherwise clamp to
+  // a temporary bottom as the old image is detached at an episode end.
+  const top = s.past.at(-1)?.top || 0;
+  if (top > (parseFloat(s.list.style.paddingTop) || 0)) {
+    s.list.style.paddingTop = top + "px";
+    void s.list.offsetHeight;
+  }
   const wanted = [prev, [index, page], ...ahead].filter(Boolean);
   for (const n of [...s.list.children]) {
     if (!wanted.some((c) => String(c) === String(n.coord))) discard(n);
@@ -978,6 +1023,31 @@ function windowAround(s) {
     if (String(at?.coord) !== String(c))
       s.list.insertBefore(leaf(c), at || null);
   }
+  if (s.ahead && prev) {
+    const n = s.active.previousElementSibling;
+    // A direct open has no measurements yet. Freeze its one predecessor
+    // instead of sizing it again whenever the toolbar changes height.
+    if (!s.past.length)
+      s.past.push({ coord: prev, top: 0, height: n.offsetHeight });
+    const slot = s.past.at(-1);
+    reserve(n, slot.height);
+    s.list.style.paddingTop = slot.top + "px";
+  } else if (s.ahead) s.list.style.paddingTop = "";
+}
+// A short strip may need more than two successors to fill the screen.
+function extendManga(s) {
+  const tail = s.list.lastElementChild;
+  if (!tail.loaded || s.list.childElementCount >= maxMangaLeaves) return false;
+  const next = neighbor(...tail.coord, 1);
+  if (
+    !next ||
+    next[0] > index + 1 ||
+    tail.offsetTop + tail.querySelector("img").offsetHeight >=
+      s.box.scrollTop + s.box.clientHeight
+  )
+    return false;
+  s.list.append(leaf(next));
+  return true;
 }
 function imageSource([i, j]) {
   const it = work.manga[i];
@@ -1010,6 +1080,7 @@ async function fill(s, node) {
   };
   node.loading = (async () => {
     try {
+      let seam;
       if (screen === "novel") {
         node.controller = new AbortController();
         const text = await api(
@@ -1051,10 +1122,37 @@ async function fill(s, node) {
           URL.revokeObjectURL(src);
         }
         if (!reconcile()) return;
+        // A late response above the viewport must not resize its slot.
+        // It can be decoded again from cache when the reader returns.
+        if (node === s.active.previousElementSibling) {
+          img.remove();
+          node.loading = null;
+          return;
+        }
+        // Only a cold backward entry can have an estimated predecessor
+        // height. Keep the distance to the seam when that estimate resolves.
+        if (node.backward) seam = node.nextElementSibling?.offsetTop;
         node.querySelector(".page-placeholder").remove();
       }
       node.loaded = true;
       node.classList.remove("waiting");
+      if (s.ahead) {
+        if (seam && node === s.active) {
+          const delta = node.nextElementSibling.offsetTop - seam;
+          if (Math.abs(delta) > 1)
+            stage.scrollTop = Math.max(node.offsetTop, stage.scrollTop + delta);
+        }
+        extendManga(s);
+        if (node === s.active) {
+          // The revealed image can be shorter than its placeholder.
+          mangaChanged(s);
+          if (node === s.active && !ready) {
+            ready = true;
+            if (s.action) save(false, s.action);
+          }
+        }
+        return;
+      }
       if (node === s.active.previousElementSibling) align(s, s.fraction);
       if (node === s.active) {
         mark(s, node);
@@ -1196,19 +1294,56 @@ async function pump(s) {
 function moveTo(s, node, jump) {
   const offset = jump ? 0 : Math.max(0, s.box.scrollTop - node.offsetTop);
   commit();
+  const oldTop = node.offsetTop;
+  if (s.ahead) {
+    node.backward = !jump && node === s.active.previousElementSibling;
+    rememberBefore(s, node);
+  }
   mark(s, node);
   windowAround(s);
   s.pendingOffset = node.loaded ? null : offset;
   const r = Math.min(1, offset / span(s));
-  align(s, r);
+  // Only a jump or extending past the start of a resumed window needs
+  // positioning. Ordinary forward and reverse scrolls remain native.
+  if (!s.ahead || jump || (node.backward && node.offsetTop > oldTop + 1))
+    align(s, r);
+  else s.fraction = r;
   s.action = nextSequence();
   ready = !!node.loaded || (jump && screen === "manga");
   if (ready) save(false, s.action, r);
+  // A fling across several short images may leave an already decoded
+  // tail. In that case there is no pending load to extend the window.
+  if (s.ahead) extendManga(s);
+  pump(s);
+}
+function mangaChanged(s) {
+  // Rubber-band overscroll is not additional reading distance.
+  const bottom = stage.scrollHeight - stage.clientHeight;
+  lastTop = Math.max(0, Math.min(stage.scrollTop, bottom));
+  let n = [...s.list.children].findLast((n) => n.offsetTop <= lastTop);
+  if (!n) {
+    // A fast reverse fling can land inside the accumulated padding.
+    const i = s.past.findLastIndex((slot) => slot.top <= lastTop);
+    const slot = s.past[i];
+    if (!slot) return;
+    n = leaf(slot.coord);
+    reserve(n, slot.height);
+    s.past.length = i + 1;
+    s.list.style.paddingTop = slot.top + "px";
+    s.list.prepend(n);
+    // Reuse the ordinary backward transition even across several pages.
+    while (s.active.previousElementSibling !== n)
+      discard(s.active.previousElementSibling);
+  }
+  if (n !== s.active) return moveTo(s, n, false);
+  s.fraction = ratio();
+  if (extendManga(s)) s.run = null;
   pump(s);
 }
 function changed() {
   const s = stream;
   if (!s || s.box.scrollTop === lastTop) return;
+  if (s.ahead) return mangaChanged(s);
   lastTop = s.box.scrollTop;
   const nodes = [...s.list.children];
   const n = nodes.findLast((n) => n.offsetTop <= lastTop + 1) || nodes[0];
@@ -1235,6 +1370,7 @@ function read(mode, i, j, restoring = false, resumeAction) {
   $("btnNovelToManga").hidden = !work.manga.length;
   const novel = mode === "novel";
   const s = (stream = {
+    past: [],
     ahead: novel ? null : new Map(),
     box: novel ? body : stage,
     list: $(novel ? "novelArticle" : "mangaPageFrame"),
@@ -1251,16 +1387,19 @@ function read(mode, i, j, restoring = false, resumeAction) {
     if (s === stream) {
       if (novel || width !== s.box.clientWidth) {
         width = s.box.clientWidth;
+        const previous = s.active.previousElementSibling;
+        if (!novel && previous) {
+          previous.style.removeProperty("--reserved");
+          const slot = s.past.at(-1);
+          slot.height = previous.offsetHeight;
+          reserve(previous, slot.height);
+        }
         s.active.style.removeProperty("min-height");
         align(s, s.fraction);
       } else {
-        // A preceding placeholder tracks viewport height. Preserve the
-        // offset within the image when browser chrome changes that height.
-        const top = s.active.offsetTop;
-        if (top !== s.origin) {
-          s.box.scrollTop += top - s.origin;
-          lastTop = s.box.scrollTop;
-          s.origin = top;
+        if (extendManga(s)) {
+          s.run = null;
+          pump(s);
         }
         s.fraction = ratio();
       }

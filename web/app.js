@@ -218,6 +218,16 @@ async function load(restore) {
   root = data.root;
   document.querySelector("#libPopover .pop-meta").textContent =
     "书库根目录 " + root;
+  if (location.hash === "#cast") {
+    history.replaceState(null, "", location.pathname + location.search);
+    work = works.find((book) => book.has_cast);
+    if (work) {
+      detail();
+      $("castEntry").click();
+      return;
+    }
+    return shelf();
+  }
   if (restore && viewState.view) {
     const [s, id, t, owner] = JSON.parse(viewState.view);
     work = owner === scope && works.find((w) => w.id === id);
@@ -388,6 +398,7 @@ function detail(mode, selected = false) {
   const w = work;
   tab = w[mode]?.length ? mode : w.novel.length ? "novel" : "manga";
   show("detail");
+  $("castEntry").hidden = !w.has_cast;
   label("detailTopTitle", w.title);
   label("detailName", w.title);
   label("detailSummary", w.summary);
@@ -1549,9 +1560,9 @@ addEventListener("keydown", (e) => {
     step(e.key === "ArrowRight" ? 1 : -1);
   }
 });
-load(true).catch((e) => {
+addEventListener("DOMContentLoaded", () => load(true).catch((e) => {
   if (!screen) {
     show("login");
     toast(e.message);
   }
-});
+}));

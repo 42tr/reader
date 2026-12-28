@@ -1154,6 +1154,376 @@
           --gutter: 4px;
         }
       }
+      #castEntry,
+      #castDialog button {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        border: 0;
+        background: none;
+        padding: 0;
+      }
+      #castEntry {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 4px 14px;
+        border-radius: 12px;
+        background: var(--app-accent-soft);
+        color: var(--app-accent-text);
+        font-weight: 600;
+      }
+      #castEntry small {
+        margin-left: auto;
+        font-weight: 400;
+      }
+      #castDialog,
+      #castViewer {
+        --ink: #285e61;
+        --rule: #747f7a;
+        --paper: var(--app-bg);
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right)
+          env(safe-area-inset-bottom) env(safe-area-inset-left);
+        border: 0;
+        background: var(--paper);
+        color: var(--app-text);
+        overflow: hidden;
+      }
+      .theme-dark #castDialog {
+        --ink: #8cd4c9;
+        --rule: #adb6b2;
+      }
+      #castDialog[open],
+      #castViewer[open],
+      #castPanel,
+      .cast-stage {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        min-width: 0;
+      }
+      .cast-head,
+      .cast-foot {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 4px 16px;
+        flex: none;
+      }
+      .cast-head {
+        background: var(--app-surface);
+        border-bottom: 1px solid var(--app-border);
+      }
+      .cast-head strong {
+        font-size: 17px;
+        font-family: "Songti SC", serif;
+      }
+      #castDialog small,
+      #castCaption {
+        font-size: 12px;
+        color: var(--app-text-2);
+      }
+      .cast-head small,
+      .cast-controls,
+      #castDismiss {
+        margin-left: auto;
+      }
+      #castDialog .cast-head button {
+        color: var(--app-accent-text);
+      }
+      .cast-body {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+      }
+      .cast-stage {
+        flex: 1;
+        padding: 6px 0 0;
+      }
+      .cast-controls {
+        display: flex;
+        align-items: center;
+        background: var(--app-surface);
+        border-radius: 12px;
+        box-shadow: 0 1px 5px var(--app-border);
+      }
+      #castDialog .cast-controls button:not(:nth-child(2)),
+      #castDialog #castDismiss {
+        font-size: 21px;
+      }
+      #castMap,
+      #castPage {
+        -webkit-tap-highlight-color: transparent;
+        flex: 1;
+        width: 100%;
+        min-height: 0;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: grab;
+        overflow: hidden;
+        position: relative;
+      }
+      #castPage img {
+        position: absolute;
+        left: 0;
+        top: 0;
+        pointer-events: none;
+        transform-origin: 0 0;
+      }
+      #castMap:active,
+      #castPage:active {
+        cursor: grabbing;
+      }
+      #castMap text {
+        text-anchor: middle;
+        fill: var(--app-text);
+        pointer-events: none;
+      }
+      #castMap [data-name] {
+        cursor: pointer;
+      }
+      #castMap [data-name] rect {
+        fill: var(--app-surface);
+        stroke: var(--rule);
+        stroke-width: 1.6;
+      }
+      #castMap .core rect {
+        stroke: var(--ink);
+        stroke-width: 3;
+        fill: color-mix(in srgb, var(--ink) 7%, var(--app-surface));
+      }
+      #castMap .org rect {
+        fill: var(--ink);
+        stroke: none;
+      }
+      #castMap .cast-name {
+        font:
+          700 33px "Songti SC",
+          serif;
+        letter-spacing: 2px;
+      }
+      #castMap .cast-role {
+        font-size: 19px;
+        fill: var(--app-text-2);
+      }
+      #castMap .org text {
+        fill: var(--app-surface);
+      }
+      #castMap .org .cast-role {
+        opacity: 0.9;
+      }
+      #castMap [data-name]:is(:focus-visible, :hover, [aria-pressed="true"]) rect {
+        stroke: var(--app-accent);
+        stroke-width: 5;
+      }
+      #castMap .cast-edge {
+        color: var(--rule);
+        pointer-events: none;
+      }
+      #castMap .direct {
+        color: var(--app-accent);
+      }
+      #castMap .cast-edge path {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.3;
+        stroke-linejoin: round;
+      }
+      #castMap .cast-edge .under {
+        stroke: var(--paper);
+        stroke-width: 10;
+      }
+      #castMap .direct path:not(.under) {
+        stroke-width: 4;
+      }
+      #castMap .cast-label {
+        font-size: 20px;
+        fill: var(--app-text-2);
+        stroke: var(--paper);
+        stroke-width: 9px;
+        paint-order: stroke;
+        stroke-linejoin: round;
+      }
+      #castMap .direct.cast-label {
+        fill: var(--app-accent-text);
+        font-weight: 600;
+      }
+      #castPicker {
+        background: var(--app-surface);
+        color: var(--app-text);
+        border: 1px solid var(--app-border);
+        border-radius: 10px;
+        min-height: 44px;
+        font: inherit;
+        padding: 0 6px;
+      }
+      #castMap [data-name] .target {
+        opacity: 0;
+      }
+      #castMap .muted {
+        opacity: 0.21;
+      }
+      #castPanel {
+        width: clamp(320px, 32vw, 460px);
+        background: var(--app-surface);
+        border-left: 1px solid var(--app-border);
+      }
+      #castPanel .cast-head {
+        gap: 8px;
+        padding-right: 4px;
+      }
+      #castPanel strong {
+        flex: none;
+      }
+      #castDialog #castName {
+        font-size: 21px;
+      }
+      #castIdentity {
+        margin-left: 0;
+      }
+      #castScroll {
+        padding: 14px 18px 24px;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      #castDialog #castArt {
+        display: block;
+        position: relative;
+        width: 100%;
+        overflow: hidden;
+        background: var(--app-surface-2);
+        border-radius: 6px;
+        cursor: zoom-in;
+      }
+      #castArt img {
+        position: absolute;
+      }
+      #castDialog #castSource {
+        display: block;
+        margin: 7px 0 2px;
+        color: var(--ink);
+      }
+      #castBio {
+        line-height: 1.85;
+        margin: 14px 0 20px;
+      }
+      #castLinks {
+        margin-top: 6px;
+      }
+      #castLinks button {
+        display: flex;
+        gap: 12px;
+        text-align: left;
+        align-items: center;
+        width: 100%;
+        border-top: 1px solid var(--app-border);
+        padding: 8px 0;
+      }
+      #castLinks b {
+        min-width: 3em;
+        color: var(--app-accent-text);
+      }
+      #castLinks span {
+        font-size: 13px;
+        flex: 1;
+      }
+      #castLinks button::after {
+        content: "›";
+        color: var(--app-text-2);
+      }
+      @media (max-width: 719px) {
+        #castMap .cast-name {
+          font-size: 39px;
+          letter-spacing: 1px;
+          stroke: currentColor;
+          stroke-width: 0.6;
+        }
+        #castMap .org .cast-name {
+          stroke: var(--app-surface);
+        }
+        #castMap .cast-role {
+          font-size: 21px;
+        }
+        #castMap .cast-label {
+          font-size: 22px;
+          fill: var(--app-text);
+        }
+        #castScroll {
+          padding: 10px 14px 18px;
+        }
+        #castBio {
+          margin: 10px 0;
+          font-size: 14px;
+          line-height: 1.65;
+        }
+        #castScroll.portrait {
+          display: grid;
+          grid-template-columns: 31% 1fr;
+          gap: 4px 12px;
+          align-content: start;
+        }
+        .portrait #castBio {
+          grid-area: 1/2;
+          margin: 0;
+        }
+        .portrait :is(#castSource, #castCaption, strong, #castLinks) {
+          grid-column: 1/-1;
+        }
+        .portrait strong {
+          margin-top: 8px;
+        }
+        #castDialog .cast-foot {
+          gap: 6px;
+        }
+        #castDialog .cast-foot small {
+          font-size: 11px;
+        }
+        .cast-foot small span {
+          display: block;
+          white-space: nowrap;
+        }
+        #castPicker {
+          font-size: 16px;
+          max-width: 100px;
+          height: 44px;
+        }
+      }
+      @media (max-width: 719px) and (orientation: portrait) {
+        .cast-body {
+          flex-direction: column;
+        }
+        #castPanel {
+          height: 51%;
+          width: 100%;
+          border: 0;
+          border-top: 1px solid var(--app-border);
+          box-shadow: 0 -4px 18px var(--app-border);
+        }
+        #castPanel .cast-head {
+          border-radius: 14px 14px 0 0;
+        }
+        .cast-foot {
+          padding: 3px 10px;
+          gap: 4px;
+        }
+      }
+      @media (max-width: 719px) and (orientation: landscape) {
+        #castPanel {
+          width: 48%;
+        }
+        .cast-foot small {
+          display: none;
+        }
+        .cast-controls {
+          margin: auto;
+        }
+      }
     </style>
   </head>
   <body>
@@ -1302,6 +1672,13 @@
             <button class="detail-resume-btn" id="detailResumeBtn">续读</button>
           </div>
 
+          <button id="castEntry" hidden>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/>
+              <path d="M10 8 6 15M14 8 18 15M8 18H16"/>
+            </svg>
+            人物关系图 <small>含第一卷剧透　›</small>
+          </button>
           <div class="seg-control">
             <button class="seg-btn active" id="segNovel" data-tab="novel">
               小说
@@ -1460,8 +1837,62 @@
         </div>
       </div>
 
+      <dialog id="castDialog" aria-label="人物关系图">
+        <div class="cast-head">
+          <button id="castClose">‹ 返回</button>
+          <strong>人物关系图</strong>
+          <small>含第一卷剧透</small>
+        </div>
+        <div class="cast-body">
+          <div class="cast-stage">
+            <svg id="castMap" aria-label="人物与组织，选择节点查看详情"></svg>
+            <div class="cast-foot">
+              <select id="castPicker" aria-label="选择人物或组织">
+                <option disabled selected>人物索引</option>
+              </select>
+              <small><span>双向互指</span> <span>虚线未明</span></small>
+              <div class="cast-controls">
+                <button id="castMinus" aria-label="缩小">−</button>
+                <button id="castFit">全图</button>
+                <button id="castPlus" aria-label="放大">＋</button>
+              </div>
+            </div>
+          </div>
+          <aside id="castPanel" hidden aria-labelledby="castName">
+            <div class="cast-head">
+              <strong id="castName"></strong>
+              <small id="castIdentity"></small>
+              <button id="castDismiss" aria-label="收起详情">×</button>
+            </div>
+            <div id="castScroll">
+              <div><button id="castArt" aria-label="查看手绘原页"></button></div>
+              <small id="castSource"></small>
+              <div id="castCaption"></div>
+              <p id="castBio"></p>
+              <strong>直接关系</strong>
+              <div id="castLinks"></div>
+            </div>
+          </aside>
+        </div>
+        <dialog id="castViewer" aria-label="手绘原页">
+          <div class="cast-head">
+            <button id="castReturn">‹ 返回</button>
+            <strong id="pageTitle"></strong>
+          </div>
+          <div id="castPage"></div>
+          <div class="cast-foot">
+            <small>拖动平移 · 可缩放</small>
+            <div class="cast-controls">
+              <button id="pageMinus" aria-label="缩小">−</button>
+              <button id="pageFit">全图</button>
+              <button id="pagePlus" aria-label="放大">＋</button>
+            </div>
+          </div>
+        </dialog>
+      </dialog>
       <div id="appToast" role="status" class="app-toast"></div>
     </div>
     <script src="/app.js"></script>
+    <script src="/cast.js"></script>
   </body>
 </html>

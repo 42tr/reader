@@ -90,7 +90,7 @@ pub struct Item {
 pub struct Work {
     pub id: String,
     pub folder: PathBuf,
-    title: String,
+    pub title: String,
     author: String,
     summary: String,
     tags: Vec<String>,

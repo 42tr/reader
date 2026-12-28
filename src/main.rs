@@ -1,3 +1,4 @@
+mod cast;
 mod library;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
@@ -177,6 +178,9 @@ fn lookup(db: &Connection, id: &str) -> Result<Work> {
 fn info(db: &Connection, id: &str) -> Result<Value> {
     let w = lookup(db, id)?;
     let mut out = json!(w);
+    if cast::graph(&w).is_some() {
+        out["has_cast"] = json!(true);
+    }
     for (i, it) in w.manga.iter().enumerate() {
         out["manga"][i]["pages"] = json!(
             it.files
@@ -251,6 +255,13 @@ async fn works(State(a): State<App>) -> Result<Json<Value>> {
 }
 async fn detail(State(a): State<App>, Param(id): Param<String>) -> Result<Json<Value>> {
     Ok(Json(info(&a.db.lock().unwrap(), &id)?))
+}
+async fn cast_graph(
+    State(a): State<App>,
+    Param(id): Param<String>,
+) -> Result<Json<&'static Value>> {
+    let work = lookup(&a.db.lock().unwrap(), &id)?;
+    cast::graph(&work).map(Json).ok_or(MISS)
 }
 async fn rescan(State(a): State<App>) -> Result<Json<usize>> {
     Ok(Json(
@@ -653,6 +664,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/version", get(version))
         .route("/rescan", post(rescan))
         .route("/works/{id}", get(detail))
+        .route("/works/{id}/cast", get(cast_graph))
         .route("/works/{id}/novel/{chapter}", get(novel))
         .route("/works/{id}/manga/{episode}/{page}", get(manga))
         .route("/works/{id}/cover", get(cover))
@@ -674,6 +686,15 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 (
                     [(CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/cast.js",
+            get(|| async {
+                (
+                    [(CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/cast.js"),
                 )
             }),
         )

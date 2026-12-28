@@ -55,14 +55,19 @@ def check_toolbar(p, width, height):
 
 
 with service() as (url, pw, w, db), sync_playwright() as play:
-    for resource in ("index.html", "app.js"):
-        path = "/" if resource == "index.html" else "/app.js"
+    for resource in ("index.html", "app.js", "cast.js"):
+        path = "/" if resource == "index.html" else "/" + resource
         assert requests.get(url + path).content == Path("web", resource).read_bytes()
     long_title = "第1话" + "海边邮局的来信" * 10
     (w / "manga/第1话").rename(w / "manga" / long_title)
     session = requests.Session()
     assert session.post(url + "/api/login", json={"password": pw}).ok
     assert session.post(url + "/api/rescan").ok
+    sample = session.get(url + "/api/works").json()["works"][0]
+    assert not sample.get("has_cast")
+    cast = url + "/api/works/" + sample["id"] + "/cast"
+    assert requests.get(cast).status_code == 401
+    assert session.get(cast).status_code == 404
     for engine in [play.webkit, play.chromium]:
         b = engine.launch(**({} if engine == play.webkit else {"channel": "chrome"}))
         p = b.new_page(has_touch=True)
@@ -84,6 +89,7 @@ with service() as (url, pw, w, db), sync_playwright() as play:
             shelf = measure(".work-list")
             p.click(".work-title")
             detail = measure(".detail-hero")
+            assert p.is_hidden("#castEntry")
             p.click("#segNovel")
             p.click("#chapterList button:first-child")
             p.wait_for_selector("#novelText p")

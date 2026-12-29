@@ -184,7 +184,7 @@ fn lookup(db: &Connection, id: &str) -> Result<Work> {
         .map_err(|_| ERR)?;
     let active = db
         .query_row(
-            "SELECT book,generation FROM git_source WHERE id=?",
+            "SELECT book,generation FROM git_books WHERE id=? AND book IS NOT NULL",
             [id],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
@@ -262,7 +262,7 @@ fn info(db: &Connection, id: &str) -> Result<Value> {
 async fn works(State(a): State<App>) -> Result<Json<Value>> {
     let db = a.db.lock().unwrap();
     let mut q = db
-        .prepare("SELECT id FROM (SELECT id FROM works ORDER BY rowid) UNION ALL SELECT id FROM git_source WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM works)")
+        .prepare("SELECT id FROM (SELECT id FROM works ORDER BY rowid) UNION ALL SELECT id FROM git_books WHERE book IS NOT NULL AND id NOT IN (SELECT id FROM works)")
         .map_err(|_| ERR)?;
     let mut list = vec![];
     for id in q
@@ -694,13 +694,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     tokio::spawn(source::watch(a.clone()));
     let api = Router::new()
-        .route(
-            "/source",
-            get(source::status)
-                .put(source::save)
-                .delete(source::disable),
-        )
-        .route("/source/sync", post(source::sync))
+        .route("/sources", get(source::status).post(source::create))
+        .route("/sources/{id}", put(source::edit).delete(source::disable))
+        .route("/sources/{id}/sync", post(source::sync))
         .route("/me", get(me))
         .route("/logout", post(logout))
         .route("/works", get(works))

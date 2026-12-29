@@ -130,7 +130,7 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
     throw Error("请解锁书库");
   }
   if (path.startsWith("source") && !r.ok)
-    throw Error(r.status === 409 ? "正在同步，请稍后再试" : "请核对授权地址、分支与目录");
+    throw Error(r.status === 409 ? (path === "sources" ? "书源已存在或正在同步，请检查书源列表" : "正在同步，请稍后再试") : "请核对授权地址、分支与目录");
   if (r.status === 400)
     throw Object.assign(Error("索引已更新，请重新扫描"), { status: 400 });
   if (!r.ok)
@@ -1580,69 +1580,151 @@ addEventListener("DOMContentLoaded", () => load(true).catch((e) => {
     title: $("sourceTitle"),
     minutes: $("sourceMinutes"),
   };
-  let timer, ticket = 0;
-  function buttons(busy, enabled, allowed) {
-    $("sourceSave").disabled = busy || !allowed;
-    $("sourceSync").disabled = busy || !enabled || !allowed;
-    $("sourceDisable").disabled = busy || !enabled;
+  const picker = $("sourceBook");
+  let timer, ticket = 0, folder, current, books, repos, pending, message;
+  function controls(locked) {
+    pending = locked;
+    picker.disabled = $("sourceAdd").disabled = locked;
+    const busy = locked || !!current?.busy;
+    for (const field of Object.values(fields)) field.disabled = busy || !repos.length;
+    $("sourceSave").disabled = busy || !repos.length;
+    $("sourceSync").disabled = busy || !current || !repos.includes(current.config.repo);
+    $("sourceDisable").disabled = busy || !current;
   }
-  async function refreshSource(fill = false) {
+  function renderSource(fill) {
+    if (!folder) {
+      picker.replaceChildren(new Option("添加新书", ""),
+        ...books.map(b => new Option(b.config.title, b.id)));
+      picker.value = current?.id || "";
+    }
+    const cfg = current?.config;
+    if (fill) {
+      fields.title.readOnly = !!(folder || current);
+      fields.title.value = cfg?.title || folder || "";
+      fields.directory.value = cfg?.directory || ".";
+      fields.branch.value = cfg?.branch || "main";
+      fields.minutes.value = cfg?.minutes || 30;
+    }
+    const repo = (fill ? cfg?.repo : fields.repo.value) || repos[0];
+    fields.repo.replaceChildren(...repos.map(r => new Option(r, r)));
+    if (!repos.includes(repo)) {
+      fields.repo.add(new Option(repo ? "授权已失效，请重选" : "暂无授权仓库", ""), 0);
+    }
+    fields.repo.value = repos.includes(repo) ? repo : "";
+    controls(false);
+    const time = t => new Date(t * 1000).toLocaleString("zh-CN");
+    const s = current || {};
+    label("sourceStatus", [
+      s.busy ? "正在同步，关闭窗口后仍会继续" : cfg ? "已启用" : "未启用 · 保存后首次同步",
+      s.active && ("当前快照 · " + s.active.title + " · " + (s.revision || "").slice(0, 12)),
+      s.success && ("上次成功 · " + time(s.success)),
+      s.checked && ("上次检查 · " + time(s.checked)),
+    ].filter(Boolean).join("\n"));
+    label("sourceError", message || s.error || (!repos.length ? "请先在服务器配置只读仓库授权。" : ""));
+  }
+  async function refreshSource(fill = false, target) {
     clearTimeout(timer);
     const request = ++ticket;
     try {
-      const s = await api("source");
+      const data = await api("sources");
       if (request !== ticket || !dialog.open) return;
-      if (fill) {
-        const cfg = s.config || {
-          repo: s.allowed || "", branch: "main", directory: ".", title: "", minutes: 30,
-        };
-        for (const key in fields) fields[key].value = cfg[key];
-      }
-      buttons(s.busy, !!s.config, s.allowed);
-      const time = (t) => new Date(t * 1000).toLocaleString();
-      label("sourceStatus", [
-        s.busy ? "正在同步，关闭窗口后仍会继续" : s.config ? "已启用" : "未启用",
-        s.active && ("当前快照 · " + s.active.title + " · " + s.revision.slice(0, 12)),
-        s.success && ("上次成功 · " + time(s.success)),
-        s.error && s.checked && ("上次检查 · " + time(s.checked)),
-      ].filter(Boolean).join("\n"));
-      label("sourceError", !s.allowed ? "请先在服务器配置只读仓库授权。" : s.error || "");
-      if (!s.busy) syncShelf();
-      timer = setTimeout(refreshSource, s.busy ? 900 : 6000);
+      books = data.books.filter(b => b.config);
+      repos = data.repos;
+      const previous = current;
+      if (folder || target) current = books.find(b => b.config.title === (folder || target));
+      else if (previous) current = books.find(b => b.id === previous.id);
+      else if (fill) current = books[0];
+      renderSource(fill || current?.id !== previous?.id);
+      if (!current?.busy) syncShelf();
     } catch (e) {
-      if (request === ticket) label("sourceError", e.message);
+      if (request !== ticket || !dialog.open) return;
+      label("sourceError", e.message);
+      timer = setTimeout(() => refreshSource(fill, target), 4000);
+      return;
     }
+    timer = setTimeout(() => refreshSource(), current?.busy ? 900 : 6000);
   }
-  async function change(path, data, method) {
+  function choose(id) {
+    if (pending) return;
     ++ticket;
     clearTimeout(timer);
-    buttons(true);
+    current = books.find(b => b.id === id);
+    message = "";
+    renderSource(true);
+    timer = setTimeout(() => refreshSource(), current?.busy ? 900 : 6000);
+  }
+  picker.onchange = () => choose(picker.value);
+  click("sourceAdd", () => {
+    choose("");
+    fields.title.focus();
+  });
+  async function change(method, data) {
+    if (pending || current?.busy) return;
+    const request = ++ticket;
+    clearTimeout(timer);
+    controls(true);
+    message = "";
+    const path = current ? "sources/" + encodeURIComponent(current.id) +
+      (method === "POST" ? "/sync" : "") : "sources";
     try {
       await api(path, data, method);
-      await refreshSource(method !== "POST");
     } catch (e) {
-      await refreshSource();
-      label("sourceError", e.message);
+      if (request !== ticket || !dialog.open) return;
+      message = e.message;
+      return refreshSource();
     }
+    if (request !== ticket || !dialog.open) return;
+    await refreshSource(true, data?.title);
   }
-  click("btnSource", () => {
+  function openSource(book) {
     closePanels();
-    buttons(true);
+    folder = book?.folder;
+    current = null;
+    repos = books = [];
+    message = "";
+    $("sourceChooser").hidden = !!folder;
+    label("sourceHeading", folder ? "本书 Git 书源" : "Git 书源");
+    renderSource(true);
+    controls(true);
+    label("sourceStatus", "正在读取书源…");
+    label("sourceError", "");
     dialog.showModal();
+    dialog.scrollTop = 0;
     refreshSource(true);
-  });
-  dialog.onclose = () => {
+  }
+  click("btnSource", () => openSource());
+  click("btnDetailSource", () => openSource(work));
+  dialog.onclose = async () => {
     ++ticket;
     clearTimeout(timer);
+    if (!folder || screen !== "detail") return;
+    const before = serial;
+    try {
+      const data = await api("works");
+      if (before !== serial || dialog.open || data.version === version) return;
+      works = data.works;
+      version = data.version;
+      const latest = works.find(b => b.id === work.id);
+      if (!latest) return shelf();
+      work = latest;
+      detail(tab);
+    } catch { /* Keep the current view when offline. */ }
   };
   click("sourceClose", () => dialog.close());
-  click("sourceSync", () => change("source/sync", {}, "POST"));
-  click("sourceDisable", () => change("source", undefined, "DELETE"));
-  $("sourceForm").onsubmit = (event) => {
+  click("sourceSync", () => change("POST", {}));
+  click("sourceDisable", () => {
+    if (current && confirm("停用《" + current.config.title + "》的 Git 书源？仅移除这本书的同步快照，本地文件和阅读进度会保留。"))
+      change("DELETE");
+  });
+  $("sourceForm").onsubmit = event => {
     event.preventDefault();
     const cfg = {};
     for (const key in fields) cfg[key] = fields[key].value.trim();
     cfg.minutes = Number(cfg.minutes);
-    change("source", cfg, "PUT");
+    if (!current && books.some(b => b.config.title === cfg.title)) {
+      label("sourceError", message = "该书已有书源，请从上方列表选择后编辑。");
+      return;
+    }
+    change(current ? "PUT" : "POST", cfg);
   };
 }

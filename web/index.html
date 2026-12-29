@@ -366,44 +366,40 @@
         padding: 4px 14px 20px;
       }
       .work-list {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-      .mode-desktop .work-list {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
+        gap: 24px 14px;
+        align-items: start;
       }
+      @media (min-width: 600px) {
+        .work-list {
+          grid-template-columns: repeat(auto-fill, minmax(clamp(180px, 21vw, 260px), 1fr));
+          gap: 30px 20px;
+        }
+      }
+      .work-list > .pop-meta { grid-column: 1 / -1 }
       .work-card {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 10px;
-        background: var(--app-surface);
-        border: 1px solid var(--app-border);
-        border-radius: 14px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
         cursor: pointer;
-        transition: border-color 0.15s;
-      }
-      .work-card:hover {
-        border-color: rgba(47, 84, 235, 0.35);
       }
       .work-cover {
-        width: 54px;
-        height: 74px;
-        border-radius: 8px;
-        flex-shrink: 0;
-        overflow: hidden;
-        border: 1px solid rgba(0, 0, 0, 0.06);
-      }
-      .work-cover svg {
+        grid-area: 1 / 1;
         width: 100%;
-        height: 100%;
-        display: block;
+        aspect-ratio: 2 / 3;
+        border-radius: 5px 11px 11px 5px;
+        overflow: hidden;
+        background-image: linear-gradient(115deg, transparent, var(--app-accent-soft));
+        box-shadow: 0 2px 4px #12152214, 0 7px 16px #12152212;
       }
+      .work-list .work-cover {
+        font-size: clamp(28px, 6vw, 46px);
+        letter-spacing: .12em;
+      }
+      .work-card:hover .work-title { color: var(--app-accent-text) }
       .work-info {
-        flex: 1;
+        grid-area: 2 / 1;
         min-width: 0;
         display: flex;
         flex-direction: column;
@@ -411,7 +407,7 @@
       }
       .work-title-row {
         display: flex;
-        align-items: center;
+        align-items: baseline;
         gap: 6px;
       }
       .unread-dot {
@@ -422,11 +418,13 @@
         flex-shrink: 0;
       }
       .work-title {
-        font-size: 14.5px;
+        font-size: 16px;
         font-weight: 600;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow-wrap: anywhere;
         overflow: hidden;
-        text-overflow: ellipsis;
       }
       .work-badges {
         display: flex;
@@ -455,28 +453,31 @@
         text-overflow: ellipsis;
       }
       .quick-resume {
-        appearance: none;
-        border: 1px solid var(--app-border);
-        background: var(--app-surface-2);
-        color: var(--app-text);
-        min-width: 44px;
-        height: 44px;
-        padding: 0 11px;
-        border-radius: 11px;
-        font: inherit;
-        font-size: 12px;
-        font-weight: 600;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+        grid-area: 1 / 1;
+        place-self: end;
+        position: relative;
+        margin: 0 3px 3px 0;
+        min-width: 62px;
+        min-height: 44px;
+        background: transparent;
+        color: white;
+        border: 0;
         cursor: pointer;
-        flex-shrink: 0;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        isolation: isolate;
       }
-      .quick-resume:hover {
-        background: var(--app-accent-soft);
-        border-color: var(--app-accent);
-        color: var(--app-accent-text);
+      .quick-resume::before {
+        content: "";
+        position: absolute;
+        inset: 7px 4px;
+        background: #121622ce;
+        border-radius: 18px;
+        border: 1px solid #ffffff45;
+        z-index: -1;
       }
+      .quick-resume:hover::before { background: #2545c8 }
 
       /* ================= 3. WORK DETAIL ================= */
       .detail-scroll {
@@ -1541,7 +1542,7 @@
       #sourceForm header, #sourceForm footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
       #sourceForm h2 { margin-right: auto; font-size: 20px }
       #sourceForm p, #sourceForm label { color: var(--app-text-2); font-size: 13px }
-      #sourceForm input, #sourceForm button {
+      #sourceForm :is(input, select, button) {
         padding: 10px;
         color: var(--app-text);
         border-radius: 9px;
@@ -1549,8 +1550,14 @@
         background: var(--app-surface-2);
         border: 1px solid var(--app-border);
       }
-      #sourceForm input { width: 100%; margin-top: 5px; font-size: 16px }
+      #sourceForm :is(input, select) { width: 100%; margin-top: 5px; font-size: 16px }
       #sourceForm button { cursor: pointer }
+      #sourceForm :is(input, select, button) { min-height: 44px; min-width: 0 }
+      #sourceForm label { min-width: 0 }
+      #sourceChooser { display: flex; align-items: center; gap: 8px }
+      #sourceForm #sourceBook { flex: 1; margin: 0 }
+      #sourceForm input:read-only { color: var(--app-text-2) }
+      #sourceForm #sourceError { overflow-wrap: anywhere }
       #sourceForm button:disabled { opacity: .48; cursor: default }
       #sourceForm #sourceSave { background: var(--app-accent-text); color: var(--app-surface); margin-left: auto }
       #sourceForm #sourceDisable { color: var(--app-manga) }
@@ -1691,6 +1698,7 @@
           <div class="pop-meta" id="detailFolderPath"></div>
           <div class="pop-meta" id="detailSummary"></div>
           <div class="pop-divider"></div>
+          <button class="pop-item" id="btnDetailSource">本书 Git 书源<span>›</span></button>
           <button class="pop-item" id="btnSortChapters">
             切换正序 / 倒序<span id="sortLabel">正序</span>
           </button>
@@ -1878,12 +1886,16 @@
             <h2 id="sourceHeading">Git 书源</h2>
             <button id="sourceClose" type="button">关闭</button>
           </header>
-          <p>仅支持服务器已授权的只读仓库。作品名与本地文件夹同名时合并显示，保留本地封面和阅读进度。</p>
-          <label class="wide">仓库地址<input id="sourceRepo" type="url" required spellcheck="false" /></label>
+          <div class="wide" id="sourceChooser">
+            <select id="sourceBook" aria-label="切换书源"></select>
+            <button type="button" id="sourceAdd">添加书</button>
+          </div>
+          <p>每本书单独同步。目录名与本地作品相同时合并显示，保留封面和阅读进度。</p>
+          <label class="wide">作品目录名<input id="sourceTitle" required maxlength="180" placeholder="保存后不可改名" /></label>
+          <label class="wide">授权仓库<select id="sourceRepo" required></select></label>
           <label>分支<input id="sourceBranch" required /></label>
           <label>内容目录<input id="sourceDir" required placeholder=". 表示根目录" /></label>
-          <label>作品名<input id="sourceTitle" required /></label>
-          <label>检查周期（分钟）<input id="sourceMinutes" required type="number" min="1" max="10080" /></label>
+          <label class="wide">检查周期（分钟）<input id="sourceMinutes" required type="number" min="1" max="10080" /></label>
           <p id="sourceStatus" role="status"></p>
           <p id="sourceError" role="alert"></p>
           <footer>

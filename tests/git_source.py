@@ -48,7 +48,8 @@ class Handler(BaseHTTPRequestHandler):
             raw = objects[path.path.split("/")[-1]]
             self.send(b"x" * len(raw) if bad else raw, "application/octet-stream")
             return
-        assert self.headers["Authorization"] == auth
+        expected = auth2 if path.path.startswith("/reader/another.git/") else auth
+        assert self.headers["Authorization"] == expected
         if path.path == LFS + "batch":
             body = json.loads(data)
             assert body["operation"] == "download"
@@ -108,10 +109,20 @@ def wait(check, seconds=15):
     raise AssertionError(status())
 
 
-def status():
-    r = session.get(api + "source")
+def source_id(name):
+    return hashlib.sha256(name.encode()).hexdigest()
+
+
+def endpoint(name):
+    return api + "sources/" + source_id(name)
+
+
+def status(name=None):
+    r = session.get(api + "sources")
     assert token not in r.text
-    return r.json()
+    r.raise_for_status()
+    return next((v for v in r.json()["books"] if v["id"]==source_id(name or title)),
+                {"busy":False, "config":None})
 
 
 def idle():
@@ -143,7 +154,10 @@ def configure(engine, width):
     page.click("#btnSource")
     page.wait_for_selector("#sourceSave:enabled")
     assert page.input_value("#sourceRepo") == repo_url
-    page.fill("#sourceTitle", title)
+    if width >= 500:
+        page.fill("#sourceTitle", title)
+    else:
+        assert page.input_value("#sourceTitle")==title
     page.fill("#sourceMinutes", "1")
     screenshot(page, f"form-{width}")
     page.click("#sourceSave")
@@ -154,6 +168,7 @@ def configure(engine, width):
     if width < 500:
         page.click("#sourceSync")
         page.wait_for_selector("#sourceSync:enabled")
+        page.once("dialog", lambda dialog: dialog.accept())
         page.click("#sourceDisable")
         page.wait_for_selector("#sourceStatus:text('未启用')")
         screenshot(page, "disabled")
@@ -163,8 +178,8 @@ def configure(engine, width):
 
 def exercise():
     global bad
-    for method, route in [("get", "source"), ("put", "source"), ("delete", "source"),
-                          ("post", "source/sync")]:
+    for method, route in [("get", "sources"), ("post", "sources"), ("put", "sources/a"), ("delete", "sources/a"),
+                          ("post", "sources/a/sync")]:
         assert requests.request(method, api + route, json={}).status_code == 401
     assert session.post(api + "login", json={"password": password}).ok
     session.post(api + "rescan", json={}).raise_for_status()
@@ -179,7 +194,7 @@ def exercise():
     config = dict(repo=repo_url, title=title, branch="main", directory=".", minutes=1)
     for field, value in [("repo", "https://evil.invalid/x/y.git"), ("title", "../foo"),
                          ("directory", "/abs"), ("branch", "--bad"), ("minutes", 0)]:
-        assert session.put(api + "source", json={**config, field:value}).status_code == 400
+        assert session.post(api + "sources", json={**config, field:value}).status_code == 400
     print("anonymous, URL and path checks passed")
     with sync_playwright() as pw:
         configure(pw.chromium, 1280)
@@ -195,9 +210,9 @@ def exercise():
     assert session.get(manga).content == img1
     assert session.get(path + "/cast").status_code == 404
     version = session.get(api + "version").json()
-    session.post(api + "source/sync", json={}).raise_for_status()
-    assert session.delete(api + "source").status_code == 409
-    assert session.put(api + "source", json=config).status_code == 409
+    session.post(endpoint(title) + "/sync", json={}).raise_for_status()
+    assert session.delete(endpoint(title)).status_code == 409
+    assert session.put(endpoint(title), json=config).status_code == 409
     wait(idle)
     assert session.get(api + "version").json() == version
     print("desktop, initial LFS, local overlay, progress, concurrent and unchanged checks passed")
@@ -205,7 +220,7 @@ def exercise():
     bad = True
     (repo / "001-test.md").write_text("正文修订")
     git("commit", "-qam", "text only")
-    session.post(api + "source/sync", json={}).raise_for_status()
+    session.post(endpoint(title) + "/sync", json={}).raise_for_status()
     wait(idle)
     assert not status()["error"] and session.get(path + "/novel/0").text == "正文修订"
     bad = False
@@ -264,12 +279,12 @@ def exercise():
         if case == "link":
             (repo / "evil").symlink_to("/etc/passwd")
             commit("red")
-        session.post(api + "source/sync", json={}).raise_for_status()
+        session.post(endpoint(title) + "/sync", json={}).raise_for_status()
         wait(idle)
         assert status()["error"] and status()["revision"] == second
         assert session.get(manga).content == img2
     third, img3 = commit("yellow")
-    session.post(api + "source/sync", json={}).raise_for_status()
+    session.post(endpoint(title) + "/sync", json={}).raise_for_status()
     wait(idle)
     assert status()["revision"] == third and not status()["error"]
     print("LFS hash, foreign path, Zip Slip, symlink and excessive size rejected, last good retained, recovery passed")
@@ -279,7 +294,7 @@ def exercise():
     assert not status()["config"]
     assert session.get(manga).content == (local / old_page["files"][0].split("/",1)[1]).read_bytes()
     assert book()["positions"]["manga"]["page"] == 1
-    session.put(api + "source", json=config).raise_for_status()
+    session.post(api + "sources", json=config).raise_for_status()
     wait(idle)
     assert session.get(manga).content == img3
     print("mobile, disable, local fallback and re-enable passed")
@@ -336,24 +351,83 @@ with tempfile.TemporaryDirectory() as directory:
         assert book()["positions"]["manga"]["page"] == 1
         assert session.get(api + "works/" + book()["id"] + "/manga/0/0").content != img1
         print("restart and byte-for-byte unchanged library passed")
+        assert session.post(api+"sources",json=status()["config"]).status_code == 409
         cfg = status()["config"]
         cfg.update(title="新书", directory="serial")
-        session.put(api + "source", json=cfg).raise_for_status()
-        wait(idle)
-        assert status()["error"] and status()["active"]["title"] == title
+        assert session.put(endpoint(title),json=cfg).status_code==400
+        session.post(api+"sources",json=cfg).raise_for_status()
+        wait(lambda: not status("新书")["busy"])
+        assert status("新书")["error"] and not status()["error"] and status()["active"]["title"] == title
         assert book()["positions"]["manga"]["page"] == 1
         (repo / "serial").mkdir()
         (repo / "serial/001-test.md").write_text("standalone")
         git("add", ".")
         git("commit", "-qm", "subtree")
-        session.post(api + "source/sync", json={}).raise_for_status()
-        wait(idle)
+        session.post(endpoint(title) + "/sync", json={}).raise_for_status()
+        session.post(endpoint("新书")+"/sync",json={}).raise_for_status()
+        wait(lambda: idle() and not status("新书")["busy"])
         books = session.get(api + "works").json()["works"]
         assert len(books) == 3
         standalone = next(w for w in books if w["title"] == "新书")
         assert len(standalone["novel"]) == 1 and not standalone["manga"]
         assert session.get(api + "works/" + standalone["id"] + "/novel/0").text == "standalone"
-        print("failed reconfiguration retained prior work, subdirectory and standalone work passed")
+        assert session.get(api+"works/"+source_id(title)+"/novel/0").text=="正文修订"
+        assert session.get(api+"works/"+source_id(title)+"/manga/0/0").content!=img1
+        cfg.update(branch="missing")
+        session.put(endpoint("新书"),json=cfg).raise_for_status()
+        wait(lambda:not status("新书")["busy"])
+        assert status("新书")["error"] and status("新书")["active"]["branch"]=="main"
+        assert not status()["error"] and status()["active"]["branch"]=="main"
+        assert session.get(api+"works/"+standalone["id"]+"/novel/0").text=="standalone"
+        session.delete(endpoint("新书")).raise_for_status()
+        assert book()["positions"]["manga"]["page"]==1
+        assert session.get(api+"works/"+source_id(title)+"/manga/0/0").ok
+        assert len(session.get(api+"sources").json()["books"])==1
+        # A second credential must be scoped to its own repository and never sent to the UI.
+        repo2=tmp/"reader/another.git"
+        subprocess.run(["git","clone","-q","--bare",str(repo),str(repo2)],check=True)
+        token2=secrets.token_hex(18)
+        auth2="Basic "+base64.b64encode(("guest:"+token2).encode()).decode()
+        url2=origin+"/reader/another.git"
+        secret.write_text(json.dumps([json.loads(secret.read_text()),dict(repo=url2,user="guest",token=token2)]))
+        assert token2 not in session.get(api+"sources").text
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel="chrome")
+            page=browser.new_page(viewport={"width":390,"height":844})
+            page.set_default_timeout(9500)
+            page.goto(api[:-5])
+            page.fill("#u-pass",password)
+            page.click("#btnLogin")
+            page.click("#btnLibMore")
+            page.click("#btnSource")
+            page.click("#sourceAdd")
+            page.fill("#sourceTitle","另一部书")
+            page.select_option("#sourceRepo",url2)
+            page.fill("#sourceDir","serial")
+            page.click("#sourceSave")
+            page.wait_for_selector("#sourceStatus:text('上次成功')")
+            assert page.input_value("#sourceTitle")=="另一部书"
+            assert len(session.get(api+"sources").json()["books"])==2
+            page.select_option("#sourceBook",source_id(title))
+            assert page.input_value("#sourceRepo")==repo_url
+            page.click("#sourceClose")
+            page.locator(".work-title",has_text="另一部书").click()
+            page.click("#btnDetailMore")
+            page.click("#btnDetailSource")
+            page.wait_for_selector("#sourceSync:enabled")
+            assert page.input_value("#sourceRepo")==url2
+            assert page.input_value("#sourceTitle")=="另一部书"
+            assert not page.is_visible("#sourceChooser")
+            screenshot(page,"second-source")
+            page.once("dialog",lambda d:d.accept())
+            page.click("#sourceDisable")
+            page.wait_for_selector("#sourceStatus:text('未启用')")
+            page.click("#sourceClose")
+            page.locator(".work-title",has_text=title).wait_for()
+            assert len(session.get(api+"sources").json()["books"])==1
+            browser.close()
+        print("two repositories, credential selection, add/switch/detail/remove UI passed")
+        print("two books, concurrent sync, duplicate rejection, failure isolation and independent removal passed")
     finally:
         proc.terminate()
         proc.wait()

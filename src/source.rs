@@ -1,7 +1,7 @@
-//! A single, operator-authorized Git overlay. Only the published row is visible
-//! to readers. The local scanner owns "works" exclusively.
+//! One independently published Git snapshot per book.
 use super::*;
 use regex::Regex;
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 use std::{
     io::Write,
@@ -9,7 +9,6 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
-use tokio::sync::{Mutex as Gate, OwnedMutexGuard};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,33 +46,79 @@ impl Config {
     }
 }
 
+type Busy = Arc<Mutex<std::collections::HashSet<String>>>;
+struct Guard(Busy, String);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
 pub struct Source {
     dir: PathBuf,
-    gate: Arc<Gate<()>>,
+    busy: Busy,
+    slots: Arc<tokio::sync::Semaphore>,
 }
 impl Source {
     pub fn new(data: &Path, db: &Connection) -> rusqlite::Result<Self> {
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS git_source(
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-            config TEXT, active TEXT, generation TEXT, id TEXT, book TEXT,
-            revision TEXT, success INTEGER, checked INTEGER, error TEXT);
-            INSERT OR IGNORE INTO git_source(singleton) VALUES(1);",
-        )?;
-        Ok(Self {
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS git_books(
+          id TEXT PRIMARY KEY NOT NULL, config TEXT NOT NULL, active TEXT,
+          generation TEXT, book TEXT, revision TEXT, success INTEGER, checked INTEGER, error TEXT);")?;
+        if tx.table_exists(None, "git_source")? {
+            let prior:Option<(String,Option<String>)>=tx.query_row(
+             "SELECT json_extract(config,'$.title'),id FROM git_source WHERE config IS NOT NULL",
+             [],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            if let Some((title, old)) = prior {
+                let id = digest(title);
+                // A failed legacy rename can leave the prior book active under another ID.
+                if let Some(old) = old.filter(|v| v != &id) {
+                    tx.execute("INSERT INTO git_books SELECT id,active,active,generation,book,revision,success,success,NULL FROM git_source",[])?;
+                    tx.execute("INSERT INTO git_books(id,config,error,checked) SELECT ?,config,error,checked FROM git_source WHERE id=?",
+                        params![id,old])?;
+                } else {
+                    tx.execute("INSERT INTO git_books SELECT ?,config,active,generation,book,revision,success,checked,error FROM git_source",[id])?;
+                }
+            }
+            tx.execute_batch("ALTER TABLE git_source RENAME TO git_source_legacy;")?;
+        }
+        tx.commit()?;
+        let service = Self {
             dir: data.join("git-snapshots"),
-            gate: Arc::default(),
-        })
+            busy: Busy::default(),
+            slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        };
+        // Only sweep orphaned directories before any worker has started.
+        if service.dir.canonicalize().ok().as_ref() == Some(&service.dir) {
+            let mut q =
+                db.prepare("SELECT generation FROM git_books WHERE generation IS NOT NULL")?;
+            let live = q
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+            if let Ok(entries) = fs::read_dir(&service.dir) {
+                for e in entries.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if generation(n.strip_prefix("stage-").unwrap_or(&n)) && !live.contains(&n) {
+                        let _ = fs::remove_dir_all(e.path());
+                    }
+                }
+            }
+        }
+        Ok(service)
     }
-    fn lock(&self) -> Result<OwnedMutexGuard<()>> {
-        self.gate
-            .clone()
-            .try_lock_owned()
-            .map_err(|_| Code::CONFLICT)
+    fn lock(&self, id: &str) -> Result<Guard> {
+        if !self.busy.lock().unwrap().insert(id.to_owned()) {
+            return Err(Code::CONFLICT);
+        }
+        Ok(Guard(self.busy.clone(), id.to_owned()))
+    }
+    fn remove(&self, name: &str) {
+        if generation(name) && self.dir.canonicalize().ok().as_ref() == Some(&self.dir) {
+            let _ = fs::remove_dir_all(self.dir.join(name));
+        }
     }
     fn directory(&self) -> Result<()> {
         if !self.dir.exists() {
-            fs::create_dir(&self.dir).map_err(|_| ERR)?
+            fs::create_dir_all(&self.dir).map_err(|_| ERR)?
         }
         if self.dir.canonicalize().ok().as_ref() != Some(&self.dir) {
             return Err(ERR);
@@ -94,23 +139,7 @@ impl Source {
         }
         Ok(root)
     }
-    fn clean(&self, keep: Option<&str>) {
-        if self.dir.canonicalize().ok().as_ref() != Some(&self.dir) {
-            return;
-        }
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(s) = name.to_str() else { continue };
-            if generation(s.strip_prefix("stage-").unwrap_or(s)) && Some(s) != keep {
-                let _ = fs::remove_dir_all(entry.path());
-            }
-        }
-    }
 }
-
 fn generation(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -121,142 +150,198 @@ struct Secret {
     user: String,
     token: String,
 }
-fn secret() -> Option<Secret> {
-    let path = env::var_os("READER_GIT_SECRET")?;
-    let m = fs::symlink_metadata(&path).ok()?;
-    if !m.is_file() || m.mode() & 0o077 != 0 || m.len() > 16384 {
-        return None;
-    }
-    let s: Secret = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    let url=Regex::new(r"^(https://[a-zA-Z0-9.-]+|http://127\.0\.0\.1)(:[0-9]{1,5})?(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*){2}\.git$").unwrap();
-    (url.is_match(&s.repo) && !s.user.is_empty() && !s.token.is_empty()).then_some(s)
+fn secrets() -> Vec<Secret> {
+    let read = || -> Option<Vec<Secret>> {
+        let path = env::var_os("READER_GIT_SECRET")?;
+        let m = fs::symlink_metadata(&path).ok()?;
+        if !m.is_file() || m.mode() & 0o077 != 0 || m.len() > 262144 {
+            return None;
+        }
+        let raw = fs::read(path).ok()?;
+        let list: Vec<Secret> = serde_json::from_slice(&raw)
+            .or_else(|_| serde_json::from_slice(&raw).map(|s| vec![s]))
+            .ok()?;
+        let url=Regex::new(r"^(https://[a-zA-Z0-9.-]+|http://127\.0\.0\.1)(:[0-9]{1,5})?(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*){2}\.git$").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        list.iter()
+            .all(|s| {
+                url.is_match(&s.repo)
+                    && !s.user.is_empty()
+                    && !s.token.is_empty()
+                    && seen.insert(s.repo.clone())
+            })
+            .then_some(list)
+    };
+    read().unwrap_or_default()
 }
-
 pub async fn status(State(a): State<App>) -> Result<Json<Value>> {
-    let busy = a.source.lock().is_err();
-    let allowed = secret().map(|s| s.repo);
+    let repos: Vec<_> = secrets().into_iter().map(|s| s.repo).collect();
     let db = a.db.lock().unwrap();
-    db.query_row(
-        "SELECT config,revision,success,checked,error,active FROM git_source",
-        [],
-        |r| {
-            let value = |i| -> rusqlite::Result<Option<String>> { r.get(i) };
-            let config = value(0)?;
-            let active = value(5)?;
-            Ok(Json(json!({"busy":busy,"allowed":allowed,
-            "config":config.and_then(|s|serde_json::from_str::<Config>(&s).ok()),
-            "active":active.and_then(|s|serde_json::from_str::<Config>(&s).ok()),
-            "revision":value(1)?,"success":r.get::<_,Option<i64>>(2)?,
-            "checked":r.get::<_,Option<i64>>(3)?,"error":value(4)?})))
-        },
-    )
-    .map_err(|_| ERR)
-}
-
-pub async fn save(State(a): State<App>, Json(cfg): Json<Config>) -> Result<Code> {
-    let guard = a.source.lock()?;
-    cfg.validate(&secret().ok_or(Code::FORBIDDEN)?.repo)?;
-    a.db.lock()
-        .unwrap()
-        .execute(
-            "UPDATE git_source SET config=?,checked=NULL,error=NULL",
-            [json!(cfg).to_string()],
+    let busy = a.source.busy.lock().unwrap();
+    let mut q = db
+        .prepare(
+            "SELECT id,config,active,revision,success,checked,error FROM git_books ORDER BY rowid",
         )
         .map_err(|_| ERR)?;
-    start(a, guard);
-    Ok(Code::ACCEPTED)
+    let rows=q.query_map([],|r|{
+        let text=|i|r.get::<_,Option<String>>(i);
+        let cfg=|i|text(i).map(|v|v.and_then(|s|serde_json::from_str::<Config>(&s).ok()));
+        let id=r.get::<_,String>(0)?;
+        Ok(json!({"id":id,"busy":busy.contains(&id),"config":cfg(1)?,"active":cfg(2)?,
+        "revision":text(3)?,"success":r.get::<_,Option<i64>>(4)?,"checked":r.get::<_,Option<i64>>(5)?,"error":text(6)?}))
+    }).map_err(|_|ERR)?.collect::<rusqlite::Result<Vec<_>>>().map_err(|_|ERR)?;
+    Ok(Json(json!({"repos":repos,"books":rows})))
 }
-pub async fn sync(State(a): State<App>, Json(_): Json<Value>) -> Result<Code> {
-    let guard = a.source.lock()?;
-    config(&a)?.ok_or(BAD)?;
-    start(a, guard);
-    Ok(Code::ACCEPTED)
+pub async fn create(State(a): State<App>, Json(cfg): Json<Config>) -> Result<Code> {
+    save(a, None, cfg)
 }
-pub async fn disable(State(a): State<App>) -> Result<Code> {
-    let guard = a.source.lock()?;
-    {
-        let db = a.db.lock().unwrap();
-        db.execute("INSERT OR REPLACE INTO git_source(singleton) VALUES(1)", [])
-            .map_err(|_| ERR)?;
-        a.version.fetch_add(1, Ordering::Release);
+pub async fn edit(
+    State(a): State<App>,
+    Param(id): Param<String>,
+    Json(cfg): Json<Config>,
+) -> Result<Code> {
+    save(a, Some(id), cfg)
+}
+fn save(a: App, target: Option<String>, cfg: Config) -> Result<Code> {
+    let choices = secrets();
+    if choices.is_empty() {
+        return Err(Code::FORBIDDEN);
     }
-    tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        a.source.clean(None)
-    });
+    cfg.validate(&choices.iter().find(|s| s.repo == cfg.repo).ok_or(BAD)?.repo)?;
+    let id = digest(&cfg.title);
+    if target.as_ref().is_some_and(|t| t != &id) {
+        return Err(BAD);
+    }
+    let guard = a.source.lock(&id)?;
+    let sql = if target.is_some() {
+        "UPDATE git_books SET config=?,checked=NULL,error=NULL WHERE id=?"
+    } else {
+        "INSERT OR IGNORE INTO git_books(config,id) VALUES(?,?)"
+    };
+    if a.db
+        .lock()
+        .unwrap()
+        .execute(sql, params![json!(cfg).to_string(), id])
+        .map_err(|_| ERR)?
+        == 0
+    {
+        return Err(if target.is_some() {
+            MISS
+        } else {
+            Code::CONFLICT
+        });
+    }
+    start(a, guard);
+    Ok(Code::ACCEPTED)
+}
+pub async fn sync(
+    State(a): State<App>,
+    Param(id): Param<String>,
+    Json(_): Json<Value>,
+) -> Result<Code> {
+    let guard = a.source.lock(&id)?;
+    config(&a, &id)?;
+    start(a, guard);
+    Ok(Code::ACCEPTED)
+}
+pub async fn disable(State(a): State<App>, Param(id): Param<String>) -> Result<Code> {
+    let _guard = a.source.lock(&id)?;
+    let old: Option<String> =
+        a.db.lock()
+            .unwrap()
+            .query_row(
+                "DELETE FROM git_books WHERE id=? RETURNING generation",
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| ERR)?
+            .ok_or(MISS)?;
+    a.version.fetch_add(1, Ordering::Release);
+    if let Some(name) = old {
+        tokio::task::spawn_blocking(move || a.source.remove(&name));
+    }
     Ok(Code::NO_CONTENT)
 }
-
-fn config(a: &Service) -> Result<Option<String>> {
+fn config(a: &Service, id: &str) -> Result<String> {
     a.db.lock()
         .unwrap()
-        .query_row("SELECT config FROM git_source", [], |r| r.get(0))
-        .map_err(|_| ERR)
+        .query_row("SELECT config FROM git_books WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|_| ERR)?
+        .ok_or(MISS)
 }
-
+fn due(a: &Service) -> rusqlite::Result<Vec<String>> {
+    let db = a.db.lock().unwrap();
+    let mut q=db.prepare("SELECT id FROM git_books WHERE checked IS NULL OR unixepoch()-checked>=60*json_extract(config,'$.minutes') ORDER BY checked")?;
+    q.query_map([], |r| r.get(0))?.collect()
+}
 pub async fn watch(a: App) {
     loop {
-        if let Ok(guard) = a.source.lock() {
-            let due=a.db.lock().unwrap().query_row(
-                "SELECT config IS NOT NULL AND (checked IS NULL OR unixepoch()-checked>=60*json_extract(config,'$.minutes')) FROM git_source",
-                [],|r|r.get::<_,bool>(0)).unwrap_or(false);
-            if due {
+        for id in due(&a).unwrap_or_default() {
+            if let Ok(guard) = a.source.lock(&id) {
                 start(a.clone(), guard);
             }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
-fn start(a: App, guard: OwnedMutexGuard<()>) {
-    tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        if let Err(code) = update(&a) {
-            let message = match code {
-                Code::FORBIDDEN => "请检查服务器的仓库授权文件",
-                Code::BAD_GATEWAY => "拉取失败，请检查 Git、仓库权限、分支、LFS 和文件格式",
-                Code::GATEWAY_TIMEOUT => "同步超时，请检查仓库网络",
-                _ => "导入失败，请检查运行依赖、快照目录和磁盘空间",
-            };
-            let _ = a.db.lock().unwrap().execute(
-                "UPDATE git_source SET error=?,checked=unixepoch()",
-                [message],
-            );
-        }
-        let current =
-            a.db.lock()
-                .unwrap()
-                .query_row("SELECT generation FROM git_source", [], |r| {
-                    r.get::<_, Option<String>>(0)
-                });
-        if let Ok(keep) = current {
-            a.source.clean(keep.as_deref())
-        }
+fn start(a: App, guard: Guard) {
+    tokio::spawn(async move {
+        let permit = a.source.slots.clone().acquire_owned().await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let id = &guard.1;
+            let name = format!("{:032x}", rand::random::<u128>());
+            if let Err(code) = update(&a, id, &name) {
+                let message = match code {
+                    Code::FORBIDDEN => "请检查这本书的仓库授权",
+                    Code::BAD_GATEWAY => "拉取失败，请检查仓库权限、分支、目录和文件格式",
+                    Code::GATEWAY_TIMEOUT => "同步超时，请检查仓库网络",
+                    _ => "导入失败，请检查快照目录和磁盘空间",
+                };
+                let _ = a.db.lock().unwrap().execute(
+                    "UPDATE git_books SET error=?,checked=unixepoch() WHERE id=?",
+                    params![message, id],
+                );
+                a.source.remove(&name);
+            }
+            if a.source.dir.canonicalize().ok().as_ref() == Some(&a.source.dir) {
+                let _ = fs::remove_dir_all(a.source.dir.join(format!("stage-{name}")));
+            }
+            drop(guard);
+        });
     });
 }
-
-fn update(a: &Service) -> Result<()> {
-    let raw = config(a)?.ok_or(BAD)?;
+fn update(a: &Service, id: &str, name: &str) -> Result<()> {
+    let raw = config(a, id)?;
     let cfg: Config = serde_json::from_str(&raw).map_err(|_| ERR)?;
-    let secret = secret().ok_or(Code::FORBIDDEN)?;
+    let secret = secrets()
+        .into_iter()
+        .find(|s| s.repo == cfg.repo)
+        .ok_or(Code::FORBIDDEN)?;
     cfg.validate(&secret.repo).map_err(|_| Code::FORBIDDEN)?;
     a.source.directory()?;
     let (mut previous, current): (Option<String>, Option<String>) =
         a.db.lock()
             .unwrap()
             .query_row(
-                "SELECT CASE WHEN active=config THEN revision END, generation FROM git_source",
-                [],
+                "SELECT CASE WHEN active=config THEN revision END, generation FROM git_books WHERE id=?",
+                [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|_| ERR)?;
     let prior = current
+        .clone()
         .filter(|v| generation(v))
         .map(|v| a.source.dir.join(v))
         .filter(|p| p.is_dir() && p.canonicalize().as_ref().ok() == Some(p));
     if prior.is_none() {
         previous = None
     }
-    let name = format!("{:032x}", rand::random::<u128>());
+
     let stage = a.source.dir.join(format!("stage-{name}"));
     fs::create_dir(&stage).map_err(|_| ERR)?;
     let head = pull(
@@ -267,8 +352,8 @@ fn update(a: &Service) -> Result<()> {
         a.db.lock()
             .unwrap()
             .execute(
-                "UPDATE git_source SET checked=unixepoch(),success=unixepoch(),error=NULL",
-                [],
+                "UPDATE git_books SET checked=unixepoch(),success=unixepoch(),error=NULL WHERE id=?",
+                [id],
             )
             .map_err(|_| ERR)?;
         return Ok(());
@@ -277,7 +362,7 @@ fn update(a: &Service) -> Result<()> {
     let files = snapshot(&root).map_err(|_| ERR)?;
     let mut books = scan(&root, &files).map_err(|_| ERR)?;
     let mut book = books.pop().ok_or(ERR)?;
-    if !books.is_empty() || book.folder != Path::new(&cfg.title) {
+    if !books.is_empty() || book.id != id || book.folder != Path::new(&cfg.title) {
         return Err(ERR);
     }
     for item in &mut book.manga {
@@ -297,15 +382,19 @@ fn update(a: &Service) -> Result<()> {
         fs::set_permissions(path, permissions).map_err(|_| ERR)?;
     }
     let data = json!(book).to_string();
-    fs::rename(root, a.source.dir.join(&name)).map_err(|_| ERR)?;
+    fs::rename(root, a.source.dir.join(name)).map_err(|_| ERR)?;
     // One SQLite statement switches both metadata and immutable file generation.
     let db = a.db.lock().unwrap();
     db.execute(
-        "UPDATE git_source SET active=config,generation=?,id=?,book=?,revision=?,
-        checked=unixepoch(),success=unixepoch(),error=NULL",
-        params![name, book.id, data, head],
+        "UPDATE git_books SET active=config,generation=?,book=?,revision=?,
+        checked=unixepoch(),success=unixepoch(),error=NULL WHERE id=?",
+        params![name, data, head, id],
     )
     .map_err(|_| ERR)?;
+    drop(db);
+    if let Some(old) = current {
+        a.source.remove(&old);
+    }
     a.version.fetch_add(1, Ordering::Release);
     Ok(())
 }
@@ -352,4 +441,36 @@ fn pull(stage: &Path, job: Value) -> Result<String> {
         return Err(Code::BAD_GATEWAY);
     }
     Ok(head.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migration_keeps_current_book_and_does_not_restore_removed_sources() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE git_source(config TEXT,active TEXT,generation TEXT,id TEXT,book TEXT,revision TEXT,success INTEGER,checked INTEGER,error TEXT)").unwrap();
+        let cfg=json!({"title":"旧书","branch":"main","directory":".","repo":"https://example.org/user/book.git","minutes":10}).to_string();
+        let id = digest("旧书");
+        db.execute(
+            "INSERT INTO git_source VALUES(?1,?1,'one',?2,'book','old',1,2,NULL)",
+            params![cfg, id],
+        )
+        .unwrap();
+        let root = env::temp_dir().join(format!("jy-test-{}", rand::random::<u128>()));
+        Source::new(&root, &db).unwrap();
+        let row: (String, String, String) = db
+            .query_row("SELECT id,config,revision FROM git_books", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(row, (id, cfg, "old".into()));
+        db.execute("DELETE FROM git_books", []).unwrap();
+        Source::new(&root, &db).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM git_books", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
 }
